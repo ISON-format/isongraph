@@ -461,3 +461,22 @@ public class VizSaveTests
         Assert.Throws<ArgumentException>(() => Viz.Save(g, "graph.png"));
     }
 }
+
+public class ComputeLayoutNonBmpOrderTests
+{
+    // Ids order by UTF-16 code units, exactly as ison-graph-ts / -js and
+    // ison_graph.viz do. U+FF5E is a BMP character above the surrogate range;
+    // U+1F600 is a surrogate pair starting 0xD83D, so it sorts first. A
+    // code-point order would swap the two nodes.
+    [Fact]
+    public void BmpAboveSurrogatesSortsAfterAstral()
+    {
+        var g = new ISONGraph("g");
+        g.AddNode("p", "\uFF5E");
+        g.AddNode("p", "\U0001F600");
+        g.AddEdge("R", new NodeRef("p", "\uFF5E"), new NodeRef("p", "\U0001F600"));
+        var layout = Viz.ComputeLayout(g);
+        Assert.Equal(new Point(173.9612052509673, 81.2025957008565), layout[new NodeRef("p", "\U0001F600")]);
+        Assert.Equal(new Point(593.1473657010017, 187.9234737703836), layout[new NodeRef("p", "\uFF5E")]);
+    }
+}

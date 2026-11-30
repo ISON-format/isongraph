@@ -1436,8 +1436,18 @@ impl ISONGraph {
                                 )));
                             }
                         }
-                        if let Some(IsonValue::Bool(b)) = row.get("directed") {
-                            directed = *b;
+                        // Validated, not ignored: a quoted "false" is a string,
+                        // and skipping it would load an undirected graph as
+                        // directed.
+                        match row.get("directed") {
+                            None => {}
+                            Some(IsonValue::Bool(b)) => directed = *b,
+                            Some(other) => {
+                                return Err(GraphError::ParseError(format!(
+                                    "meta.graph.directed must be the bare token true or                                      false, got {:?}",
+                                    other
+                                )));
+                            }
                         }
                     }
                 }
@@ -2895,6 +2905,28 @@ nodes.project|id budget name tag|p1 1250 Alpha "a\|b""#;
             Err(GraphError::ParseError(msg)) => assert!(msg.contains("MultiGraph"), "{}", msg),
             other => panic!("expected ParseError, got {:?}", other.map(|_| ())),
         }
+    }
+
+    #[test]
+    fn test_non_boolean_directed_is_refused_not_ignored() {
+        for bad in ["\"false\"", "\"true\"", "0", "1", "\"no\"", "null"] {
+            let text = format!(
+                "edges.R\nsource target\n:p:1 :p:2\n\nmeta.graph\ndirected\n{}\n\nnodes.p\nid\n1\n2\n",
+                bad
+            );
+            match ISONGraph::from_ison(&text, None) {
+                Err(GraphError::ParseError(msg)) => {
+                    assert!(msg.contains("meta.graph.directed"), "{}: {}", bad, msg)
+                }
+                other => panic!("directed = {}: expected ParseError, got {:?}", bad, other.map(|g| g.directed)),
+            }
+        }
+    }
+
+    #[test]
+    fn test_bare_false_is_still_undirected() {
+        let g = ISONGraph::from_ison("meta.graph\ndirected\nfalse\n\nnodes.p\nid\n\"1\"", None).unwrap();
+        assert!(!g.directed);
     }
 
     #[test]

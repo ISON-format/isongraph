@@ -12,6 +12,9 @@
  * (Python) and the TypeScript port exactly: the same graph, size, and seed produce bit-identical
  * geometry in both languages. The PRNG is a portable 32-bit LCG
  * (state * 1664525 + 1013904223 mod 2^32).
+ *
+ * Nodes are processed in UTF-16 code-unit order of (type, id) - what `<`
+ * does on JavaScript strings; the Python port encodes to UTF-16 to match.
  */
 
 

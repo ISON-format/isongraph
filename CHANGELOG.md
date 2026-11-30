@@ -10,7 +10,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- **Core Conformance Corpus** (`vectors/`): 31 executable ISON/ISONL
+- **Core Conformance Corpus** (`vectors/`): 32 executable ISON/ISONL
   documents with a per-port expectation each, run by the Python, TypeScript
   and JavaScript suites on every push. One golden fixture used to be the only
   thing saying the ports agree; the corpus says it per document, and records
@@ -24,6 +24,35 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `scripts/corpus_digest.py` and `scripts/corpus_receipt.py`, which produce
   what ISONGraphExt pins: the corpus digest and a per-port Core Conformance
   Receipt with a derived posture.
+
+### Fixed
+
+- **TypeScript/JavaScript refuse a MultiGraph document** (#4).
+  `ISONGraph.fromIson` / `fromIsonl` now raise `GraphError` naming
+  `ison-graph-multigraph-v1` instead of loading it as a simple graph, keeping
+  `key` as an ordinary property and dropping `meta.graph` on output - as
+  Python, Rust, C# and C++ already do. The corpus cell for
+  `structure/multigraph-document` is now `reject:GraphError` for `ts` and
+  `js`, and the TS receipt posture moves from `KNOWN_DEFECT` to `LOSSY_KNOWN`.
+- **`meta.graph.directed` is validated in every port** (#5). A quoted
+  `"false"` is a non-empty string; `Boolean()` / `bool()` made it `true` in
+  Python, TypeScript and JavaScript, and Rust, C# and C++ skipped any value
+  that was not a boolean - either way an undirected graph loaded as directed.
+  All six ports now refuse anything but the bare tokens `true` and `false`
+  with an error naming `meta.graph.directed` (`ValueError` in Python,
+  `ParseError` in Rust, `GraphError` elsewhere). The corpus gains
+  `structure/directed-non-boolean` for it. A `meta.graph` block with several
+  `directed` rows still resolves differently (first row in Python, TS and JS,
+  last row in Rust, C# and C++); the writers never emit more than one.
+- **Python `compute_layout` orders node ids as TypeScript/JavaScript do**
+  (#6). Python sorted by code point, the JS ports by UTF-16 code unit, so an
+  id such as U+FF5E and an astral id such as U+1F600 were processed in
+  opposite order and swapped positions. Python now sorts by UTF-16 code unit,
+  which leaves TS/JS output untouched; Python output changes only for ids that
+  mix astral characters with BMP characters of U+E000 or above. The order is
+  now stated next to the bit-identical guarantee, with a parity test in
+  Python, TypeScript, JavaScript and C# (C# already ordered by code unit; Rust
+  and C++ have no layout).
 
 ## [1.4.1] — 2026-11-05
 
