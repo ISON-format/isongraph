@@ -90,10 +90,12 @@ def test_receipt_for_python_is_full_and_counts_add_up():
     assert r["todo"] == 0
 
 
-def test_receipt_for_ts_is_known_defect():
+def test_receipt_for_ts_is_lossy_known():
+    # The MultiGraph-document defect (issue #4) is fixed; what remains is the
+    # documented binary64 limitation, so no cell is 'defect' any more.
     r = receipt_mod.build_receipt(ROOT, "ts")
-    assert r["posture"] == "KNOWN_DEFECT"
-    assert r["defect"] >= 1 and r["lossy"] >= 1
+    assert r["posture"] == "LOSSY_KNOWN"
+    assert r["defect"] == 0 and r["lossy"] >= 1
 
 
 def test_receipt_for_rust_is_partial():

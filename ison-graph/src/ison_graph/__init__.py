@@ -344,13 +344,25 @@ def _resolve_ref(graph: "ISONGraph", ref: Reference) -> NodeRef:
 
 
 def _declared_directed(doc: Document) -> Optional[bool]:
-    """Read ``meta.graph.directed`` if the document carries it, else None."""
+    """Read ``meta.graph.directed`` if the document carries it, else None.
+
+    The value is validated, not coerced: ``bool("false")`` is True, so a
+    quoted ``"false"`` used to load an undirected graph as directed.
+    """
+    declared: Optional[bool] = None
     for block in doc.blocks:
         if block.kind == "meta" and block.name == "graph":
             for row in block.rows:
                 if "directed" in row:
-                    return bool(row["directed"])
-    return None
+                    value = row["directed"]
+                    if not isinstance(value, bool):
+                        raise ValueError(
+                            f"meta.graph.directed must be the bare token true or "
+                            f"false, got {value!r}"
+                        )
+                    if declared is None:
+                        declared = value
+    return declared
 
 
 def _reject_if_multigraph(doc: Document) -> None:

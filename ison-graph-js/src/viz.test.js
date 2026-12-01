@@ -238,3 +238,18 @@ describe('collision pass (radii)', () => {
     }
   });
 });
+
+
+describe('layout order is UTF-16 code units, shared with Python', () => {
+  // The Python port sorted by code point and so swapped these two nodes.
+  // U+FF5E (BMP) must sort AFTER U+1F600 (first unit 0xD83D).
+  it('orders a BMP id above U+E000 after an astral id', () => {
+    const g = new ISONGraph('g');
+    g.addNode('p', '～', {});
+    g.addNode('p', '\u{1F600}', {});
+    g.addEdge('R', ['p', '～'], ['p', '\u{1F600}'], {});
+    const layout = computeLayout(g);
+    expect(layout.get(layoutKey(['p', '\u{1F600}']))).toEqual([173.9612052509673, 81.2025957008565]);
+    expect(layout.get(layoutKey(['p', '～']))).toEqual([593.1473657010017, 187.9234737703836]);
+  });
+});
