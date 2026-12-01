@@ -1301,7 +1301,13 @@ public:
                                          "MultiGraph and would silently drop them.");
                     }
                     ison::Row::const_iterator d = row.find("directed");
-                    if (d != row.end() && d->second.is_bool()) {
+                    // Validated, not ignored: a quoted "false" is a string, and
+                    // skipping it would load an undirected graph as directed.
+                    if (d != row.end()) {
+                        if (!d->second.is_bool()) {
+                            throw GraphError("meta.graph.directed must be the bare token "
+                                             "true or false");
+                        }
                         directed = d->second.as_bool();
                     }
                 }

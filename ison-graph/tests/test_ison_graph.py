@@ -847,6 +847,17 @@ class TestDirectednessRoundTrip:
         text = "meta.graph\ndirected\ntrue\n\nnodes.p\nid\n1"
         assert ISONGraph.from_ison(text).directed is True
 
+    @pytest.mark.parametrize("bad", ['"false"', '"true"', "0", "1", '"no"', "null"])
+    def test_non_boolean_directed_is_refused_not_coerced(self, bad):
+        # bool("false") is True: a quoted "false" used to load as directed.
+        text = f"edges.R\nsource target\n:p:1 :p:2\n\nmeta.graph\ndirected\n{bad}\n\nnodes.p\nid\n1\n2\n"
+        with pytest.raises(ValueError, match=r"meta\.graph\.directed"):
+            ISONGraph.from_ison(text)
+
+    def test_bare_false_is_still_undirected(self):
+        text = "meta.graph\ndirected\nfalse\n\nnodes.p\nid\n1"
+        assert ISONGraph.from_ison(text).directed is False
+
 
 class TestPropertyValueDomain:
     """Non-finite floats have no ISON spelling and are refused."""

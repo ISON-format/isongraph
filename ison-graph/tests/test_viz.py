@@ -212,3 +212,25 @@ class TestCollisionPass:
         layout = compute_layout(g, radii=radii, spacing=1.0)
         d = math.dist(layout[('n', 1)], layout[('n', 2)])
         assert d > 0
+
+
+class TestLayoutNonBmpOrder:
+    """Ids order by UTF-16 code units, as in ison-graph-ts / ison-graph-js."""
+
+    def test_bmp_above_surrogates_sorts_after_astral(self):
+        # U+FF5E is a BMP char above the surrogate range; U+1F600 encodes as
+        # 0xD83D 0xDE00 in UTF-16, so it sorts first. Code-point order would
+        # swap them. Expected values are the TypeScript port's output.
+        g = ISONGraph("g")
+        g.add_node("p", "～")
+        g.add_node("p", "\U0001F600")
+        g.add_edge("R", ("p", "～"), ("p", "\U0001F600"))
+        layout = compute_layout(g)
+        assert layout[("p", "\U0001F600")] == (173.9612052509673, 81.2025957008565)
+        assert layout[("p", "～")] == (593.1473657010017, 187.9234737703836)
+
+    def test_ascii_order_unchanged(self):
+        g = ISONGraph("g")
+        for i in ("b", "a", "c"):
+            g.add_node("p", i)
+        assert set(compute_layout(g)) == {("p", "a"), ("p", "b"), ("p", "c")}

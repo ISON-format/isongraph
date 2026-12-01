@@ -134,6 +134,19 @@ export class Path {
 // Errors
 // =============================================================================
 
+/**
+ * Written by the Python MultiGraph into its serialized output. This port has
+ * no MultiGraph, and a simple graph cannot hold parallel edges, so a document
+ * carrying it is refused rather than loaded with its edge keys and
+ * `meta.graph` block dropped.
+ */
+export const MULTIGRAPH_FORMAT = "ison-graph-multigraph-v1";
+
+const MULTIGRAPH_REJECTION =
+  `This is a ${MULTIGRAPH_FORMAT} document, which may contain multiple edges ` +
+  `per (rel_type, source, target) triple. ISONGraph is a simple graph and ` +
+  `would silently drop them; this port has no MultiGraph.`;
+
 export class GraphError extends Error {
   constructor(message) {
     super(message);
@@ -1163,15 +1176,35 @@ export class ISONGraph {
     return [ref.type, ref.id];
   }
 
-  /** Read `meta.graph.directed` if the document carries it. */
+  /**
+   * Read `meta.graph` if the document carries it: refuse a MultiGraph
+   * document and return the declared directedness (`undefined` if absent).
+   *
+   * `meta.graph` is graph semantics, so it is validated rather than
+   * interpreted: a `directed` that is not a boolean is an error, not a
+   * truthiness test (`"false"` is a non-empty string and would load as
+   * directed), and a MultiGraph document is refused instead of being loaded
+   * as a simple graph that drops its edge keys and its `meta.graph` block.
+   */
   static _declaredDirected(doc) {
+    let declared;
     for (const block of doc.blocks) {
       if (block.kind !== "meta" || block.name !== "graph") continue;
       for (const row of block.rows) {
-        if ("directed" in row) return Boolean(row.directed);
+        if (row.format === MULTIGRAPH_FORMAT) {
+          throw new GraphError(MULTIGRAPH_REJECTION);
+        }
+        if ("directed" in row) {
+          if (typeof row.directed !== "boolean") {
+            throw new GraphError(
+              `meta.graph.directed must be the bare token true or false, got ${JSON.stringify(row.directed)}`
+            );
+          }
+          if (declared === undefined) declared = row.directed;
+        }
       }
     }
-    return undefined;
+    return declared;
   }
 
   static fromIson(text, name = "graph") {

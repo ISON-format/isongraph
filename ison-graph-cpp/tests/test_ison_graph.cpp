@@ -1015,6 +1015,25 @@ TEST(multigraph_document_is_refused) {
     assert(refused);
 }
 
+TEST(non_boolean_directed_is_refused_not_ignored) {
+    const char* bad[] = {"\"false\"", "\"true\"", "0", "1", "\"no\"", "null"};
+    for (const char* b : bad) {
+        const std::string text = std::string("edges.R\nsource target\n:p:1 :p:2\n\nmeta.graph\ndirected\n") +
+                                 b + "\n\nnodes.p\nid\n1\n2\n";
+        bool refused = false;
+        try {
+            ISONGraph::fromIson(text);
+        } catch (const GraphError& e) {
+            refused = std::string(e.what()).find("meta.graph.directed") != std::string::npos;
+        }
+        assert(refused);
+    }
+}
+
+TEST(bare_false_is_still_undirected) {
+    assert(!ISONGraph::fromIson("meta.graph\ndirected\nfalse\n\nnodes.p\nid\n\"1\"").directed);
+}
+
 TEST(non_finite_float_properties_are_refused) {
     ISONGraph g("t");
     bool thrown = false;
@@ -1136,6 +1155,8 @@ int main() {
     RUN_TEST(directed_duplicate_row_still_throws);
     RUN_TEST(explicit_directed_true_is_honoured);
     RUN_TEST(multigraph_document_is_refused);
+    RUN_TEST(non_boolean_directed_is_refused_not_ignored);
+    RUN_TEST(bare_false_is_still_undirected);
     RUN_TEST(non_finite_float_properties_are_refused);
 
     std::cout << "\n=== Results ===\n";

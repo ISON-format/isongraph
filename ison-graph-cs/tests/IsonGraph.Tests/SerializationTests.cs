@@ -712,6 +712,26 @@ public class IdentityContractTests
         Assert.Contains("MultiGraph", ex.Message);
     }
 
+    [Theory]
+    [InlineData("\"false\"")]
+    [InlineData("\"true\"")]
+    [InlineData("0")]
+    [InlineData("1")]
+    [InlineData("\"no\"")]
+    [InlineData("null")]
+    public void NonBooleanDirectedIsRefusedNotIgnored(string bad)
+    {
+        var text = $"edges.R\nsource target\n:p:1 :p:2\n\nmeta.graph\ndirected\n{bad}\n\nnodes.p\nid\n1\n2\n";
+        var ex = Assert.Throws<GraphError>(() => ISONGraph.FromIson(text));
+        Assert.Contains("meta.graph.directed", ex.Message);
+    }
+
+    [Fact]
+    public void BareFalseIsStillUndirected()
+    {
+        Assert.False(ISONGraph.FromIson("meta.graph\ndirected\nfalse\n\nnodes.p\nid\n\"1\"").Directed);
+    }
+
     [Fact]
     public void NonFiniteFloatPropertiesAreRefused()
     {

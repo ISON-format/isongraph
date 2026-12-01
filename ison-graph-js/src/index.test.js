@@ -10,6 +10,7 @@ import {
   Path,
   Direction,
   GraphTraversal,
+  GraphError,
   NodeNotFoundError,
   EdgeNotFoundError,
   DuplicateNodeError,
@@ -894,4 +895,40 @@ describe('Path', () => {
     expect(path.start).toEqual(['person', 1]);
     expect(path.end).toEqual(['person', 3]);
   });
+});
+
+
+describe('meta.graph is validated, not coerced', () => {
+  const doc = (directed) =>
+    `edges.R\nsource target\n:p:1 :p:2\n\nmeta.graph\ndirected\n${directed}\n\nnodes.p\nid\n1\n2\n`;
+
+  it('refuses an ison-graph-multigraph-v1 document and names the format', () => {
+    const text =
+      'edges.R\nkey source target\n0 :p:1 :p:1\n\n' +
+      'meta.graph\ndirected format version\ntrue ison-graph-multigraph-v1 1\n\n' +
+      'nodes.p\nid\n1\n';
+    expect(() => ISONGraph.fromIson(text)).toThrow(GraphError);
+    expect(() => ISONGraph.fromIson(text)).toThrow(/ison-graph-multigraph-v1/);
+    expect(() => ISONGraph.fromIsonl(
+      'meta.graph|directed format version|true ison-graph-multigraph-v1 1\nnodes.p|id|1'
+    )).toThrow(/ison-graph-multigraph-v1/);
+  });
+
+  it('still loads a meta.graph block with another format value', () => {
+    const g = ISONGraph.fromIson('meta.graph\nformat\nsomething-else\n\nnodes.p\nid\n1\n');
+    expect(g.nodeCount()).toBe(1);
+  });
+
+  it('reads bare true and false', () => {
+    expect(ISONGraph.fromIson(doc('true')).directed).toBe(true);
+    expect(ISONGraph.fromIson(doc('false')).directed).toBe(false);
+  });
+
+  it.each(['"false"', '"true"', '0', '1', '"no"', 'null'])(
+    'refuses meta.graph.directed = %s instead of coercing it',
+    (bad) => {
+      expect(() => ISONGraph.fromIson(doc(bad))).toThrow(GraphError);
+      expect(() => ISONGraph.fromIson(doc(bad))).toThrow(/meta\.graph\.directed/);
+    }
+  );
 });

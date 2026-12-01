@@ -71,6 +71,23 @@ _EDGE_DARK = "#3a3936"
 # Stage 2: Layout
 # =============================================================================
 
+def _order_key(ref: Any) -> Tuple[bytes, bytes]:
+    """Sort key for a node ref: its type and id compared by UTF-16 code units.
+
+    The TypeScript and JavaScript ports order strings with ``<``, which
+    compares UTF-16 code units, and the layout's PRNG draws and float
+    accumulation follow that order. Python compares code points, which agrees
+    below U+D800 but puts an astral character (a surrogate pair in UTF-16)
+    after a BMP character of U+E000 or above where JavaScript puts it before.
+    Big-endian UTF-16 bytes compare exactly as code units do; ``surrogatepass``
+    keeps a lone surrogate sortable rather than raising.
+    """
+    return (
+        str(ref[0]).encode("utf-16-be", "surrogatepass"),
+        str(ref[1]).encode("utf-16-be", "surrogatepass"),
+    )
+
+
 def compute_layout(
     graph,
     width: int = 900,
@@ -99,7 +116,7 @@ def compute_layout(
     Returns a dict mapping every node ref ``(type, id)`` to an ``(x, y)``
     position inside the ``width`` x ``height`` canvas (minus ``margin``).
     """
-    refs = sorted((n.ref for n in graph.nodes()), key=lambda r: (r[0], str(r[1])))
+    refs = sorted((n.ref for n in graph.nodes()), key=_order_key)
     n = len(refs)
     if n == 0:
         return {}
@@ -128,10 +145,10 @@ def compute_layout(
         if edge.source == edge.target:
             continue
         a, b = edge.source, edge.target
-        key = (a, b) if (a[0], str(a[1])) <= (b[0], str(b[1])) else (b, a)
+        key = (a, b) if _order_key(a) <= _order_key(b) else (b, a)
         if key[0] in pos and key[1] in pos:
             spring_set.add(key)
-    springs = sorted(spring_set, key=lambda p: (p[0][0], str(p[0][1]), p[1][0], str(p[1][1])))
+    springs = sorted(spring_set, key=lambda p: _order_key(p[0]) + _order_key(p[1]))
 
     area = inner_w * inner_h
     k = math.sqrt(area / n)

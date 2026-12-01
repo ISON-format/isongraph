@@ -346,8 +346,16 @@ public sealed partial class ISONGraph
                             $"This is a {MultigraphFormat} document, which may contain multiple edges " +
                             "per (relType, source, target) triple; this port has no MultiGraph and " +
                             "would silently drop them.");
-                    if (row.TryGetValue("directed", out var d) && d is bool b)
+                    // Validated, not ignored: a quoted "false" is a string, and
+                    // skipping it would load an undirected graph as directed.
+                    if (row.TryGetValue("directed", out var d))
+                    {
+                        if (d is not bool b)
+                            throw new GraphError(
+                                "meta.graph.directed must be the bare token true or false, got " +
+                                (d is null ? "null" : $"{d.GetType().Name} {d}"));
                         directed = b;
+                    }
                 }
                 continue;
             }

@@ -30,7 +30,8 @@ structure/undirected-mirror-conflict structure/undirected-mirror-conflict.ison o
 structure/directed-duplicate-row structure/directed-duplicate-row.ison out_of_domain INVALID_EDGE_ADDRESS true 0 0 null null "reject:DuplicateEdgeError" "reject:DuplicateEdgeError" "reject:DuplicateEdgeError" todo todo todo
 structure/explicit-directed-true structure/explicit-directed-true.ison identifiable null true 1 0 structure/explicit-directed-true.canonical.ison null "pass:canonicalized" "pass:canonicalized" "pass:canonicalized" todo todo todo
 structure/self-loop structure/self-loop.ison identifiable null true 1 1 null null pass pass pass todo todo todo
-structure/multigraph-document structure/multigraph-document.ison out_of_domain MULTIGRAPH_DOCUMENT true 1 1 null null "reject:ValueError" defect defect todo todo todo
+structure/multigraph-document structure/multigraph-document.ison out_of_domain MULTIGRAPH_DOCUMENT true 1 1 null null "reject:ValueError" "reject:GraphError" "reject:GraphError" todo todo todo
+structure/directed-non-boolean structure/directed-non-boolean.ison out_of_domain NON_BOOLEAN_DIRECTED true 0 0 null null "reject:ValueError" "reject:GraphError" "reject:GraphError" todo todo todo
 structure/unknown-block-kind structure/unknown-block-kind.ison identifiable null true 1 0 structure/unknown-block-kind.canonical.ison null "pass:canonicalized" "pass:canonicalized" "pass:canonicalized" todo todo todo
 structure/empty structure/empty.ison identifiable null true 0 0 null null pass pass pass todo todo todo
 serialization/non-canonical-order serialization/non-canonical-order.ison identifiable null true 2 1 serialization/non-canonical-order.canonical.ison null "pass:canonicalized" "pass:canonicalized" "pass:canonicalized" todo todo todo
