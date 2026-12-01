@@ -37,7 +37,7 @@ structure/undirected-mirror-conflict structure/undirected-mirror-conflict.ison o
 structure/undirected-three-records structure/undirected-three-records.ison out_of_domain UNDIRECTED_EDGE_CONFLICT false 2 2 graph structure/undirected-basic.ison null none "pass:canonicalized" "pass:canonicalized" "pass:canonicalized" todo todo todo
 structure/undirected-self-loop structure/undirected-self-loop.ison identifiable null false 1 1 graph null structure/undirected-self-loop.normal pending-G-ID-freeze pass pass pass todo todo todo
 structure/simple-edge-ordinal structure/simple-edge-ordinal.ison identifiable null true 2 1 graph null structure/simple-edge-ordinal.normal pending-G-ID-freeze pass pass pass todo todo todo
-structure/multiedge-ordinals structure/multiedge-ordinals.ison identifiable null true 2 4 multigraph null structure/multiedge-ordinals.normal pending-G-ID-freeze pass "reject:DuplicateEdgeError" "reject:DuplicateEdgeError" todo todo todo
+structure/multiedge-ordinals structure/multiedge-ordinals.ison identifiable null true 2 4 multigraph null structure/multiedge-ordinals.normal pending-G-ID-freeze pass "reject:GraphError" "reject:GraphError" todo todo todo
 structure/header-explicit-true structure/header-explicit-true.ison identifiable null true 2 1 graph structure/header-absent.ison structure/header-explicit-true.normal pending-G-ID-freeze "pass:canonicalized" "pass:canonicalized" "pass:canonicalized" todo todo todo
 structure/header-absent structure/header-absent.ison identifiable null true 2 1 graph null structure/header-absent.normal pending-G-ID-freeze pass pass pass todo todo todo
 structure/self-loop structure/self-loop.ison identifiable null true 1 1 graph null structure/self-loop.normal pending-G-ID-freeze pass pass pass todo todo todo
