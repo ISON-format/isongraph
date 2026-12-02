@@ -2,7 +2,7 @@
 
 Status: **DRAFT proposal** (not accepted, nothing implemented)
 Date: 2026-11-26
-Baseline examined: `main` at `ce9d3b7` (ISONGraph 1.4.1)
+Baseline examined: `main` at `ce9d3b7` (ISONGraph 1.4.1); C++ re-run, and Rust and C# re-run on the same inputs, at `0dcfba5` (see section 2 and 7)
 Affects: `ison-graph-rs`, `ison-graph-cs`, `ison-graph-cpp`; touches the conformance corpus and, if accepted, the next shared release (1.5.0).
 
 ## 1. Problem
@@ -25,27 +25,31 @@ section 7 says so.
 
 ## 2. What the three ports do today
 
-Verified by running each port at `ce9d3b7` on the inputs below (Rust:
-`ison-graph` 1.4.1 with `ison-rs` 1.2.0; C#: `IsonGraph` 1.4.1 with
-`Ison.Parser` 1.2.0; Python, TS, JS: the 1.4.1 sources with ison-py, ison-ts,
-ison-parser 1.2.0). **C++ was read, not run**: no C++ toolchain was available
-and `ison-cpp` was not checked out, so every C++ statement below is from
-`ison_graph.hpp` only.
+Verified by running each port on the inputs below (Rust: `ison-graph` 1.4.1
+with `ison-rs` 1.2.0; C#: `IsonGraph` 1.4.1 with `Ison.Parser` 1.2.0; C++:
+`ison_graph.hpp` 1.4.1 built with MSVC (Visual Studio 2022, C++17) against the
+`ison-cpp` header `ison_parser.hpp` from the sibling checkout; Python, TS, JS:
+the 1.4.1 sources with ison-py, ison-ts, ison-parser 1.2.0). The first version
+of this RFC could only read the C++ source; every C++ cell below has since been
+run, and the Rust and C# cells were re-run on the same inputs at `0dcfba5` and
+did not change. The id-handling code of the three ports is the same at
+`ce9d3b7` and `0dcfba5`.
 
 Document -> what each port holds and writes back (the id column):
 
-| input id column | Python / TS / JS | Rust, C# (run) | C++ (source) |
+| input id column | Python / TS / JS | Rust, C# (run) | C++ (run) |
 |---|---|---|---|
 | `1`, `2` (integers) | INT64 ids; written back as `1`, `2` | STRING ids `"1"`, `"2"`; written back as `"1"`, `"2"` | STRING; `std::to_string`; written as a string |
 | `"1"`, `"2"` | STRING; written `"1"` | STRING; written `"1"` | same |
 | `1` and `"1"` together | rejected (`DuplicateNodeError`) | rejected (same string key) | rejected (same string key) |
 | `-1` | INT64 | STRING `"-1"` | STRING |
-| `7` and `"007"` together | **rejected** as twins (see 5.3) | accepted: two ids `"7"`, `"007"` | accepted |
-| `1.5` | rejected (`InvalidIdentifierError`) | **accepted** as STRING `"1.5"` | accepted as `std::to_string(1.5)`, i.e. `"1.500000"` (source) |
-| `true` | rejected | **accepted** as STRING `"true"` | accepted as `"true"` (source) |
+| `7` and `"007"` together | **rejected** as twins (see 5.3) | accepted: two ids `"7"`, `"007"` | accepted: two ids, written `"007"`, `"7"` |
+| `1.5` | rejected (`InvalidIdentifierError`) | **accepted** as STRING `"1.5"` | accepted as `std::to_string(1.5)`, i.e. written as `"1.500000"` |
+| `true` | rejected | **accepted** as STRING `"true"` | accepted as STRING `"true"` |
 | `9223372036854775807` | INT64 | STRING `"9223372036854775807"` | STRING |
-| `9223372036854775808` | Python: int (out of int64); TS/JS: rounded number | Rust: parsed as a float, id becomes `"9223372036854776000"`; C#: `"9223372036854775808"` exact | STRING (source) |
-| `+1` | the string `+1` | Rust: parsed as the integer 1, id `"1"`; C#: string `"+1"` | depends on `ison-cpp` (not checked) |
+| `9223372036854775808` | Python: int (out of int64); TS/JS: rounded number | Rust: parsed as a float, id becomes `"9223372036854776000"`; C#: `"9223372036854775808"` exact | **refused**: the load throws a raw `std::out_of_range` ("stoll argument out of range"), not a `GraphError` |
+| `+1` | the string `+1` | Rust: parsed as the integer 1, id `"1"`; C#: string, written `"+1"` | string `+1`, **written back bare** (`+1`, unquoted) |
+| `1e-7` | the string `1e-7` (TS writes it bare, py and js quote it: semantic corpus finding 6) | Rust: parsed as a float, id `"0.0000001"`; C#: string, written `"1e-7"` | string `1e-7`, **written back bare** (`1e-7`, unquoted) |
 
 So, concretely:
 
@@ -59,9 +63,19 @@ So, concretely:
    can never be distinct in a `string`). The id typing question is therefore
    bundled with an id *validation* gap.
 3. The retyping is not only about ids. The three ISON parsers differ on
-   numbers: `+1` and `1e-7` are strings in ison-py/ts/js (and `1e-7` in C#), but
-   `+1` is an integer and `1e-7` a float in ison-rs. Making ids typed does not,
-   by itself, make a document mean the same thing in every port.
+   numbers: `+1` and `1e-7` are strings in ison-py/ts/js, in ison-cpp and in
+   the C# parser, but `+1` is an integer and `1e-7` a float in ison-rs. Making
+   ids typed does not, by itself, make a document mean the same thing in every
+   port.
+4. The C++ writer emits a string id that looks like a number **unquoted**
+   (`+1`, `1e-7`), where the C# writer quotes it. Fed to Rust, the same bytes
+   `+1` read back as the integer id `1` (observed: the Rust row above is the
+   input C++ writes), so a C++-written file can change an id in another port
+   without any port having a typed id.
+5. The three ports disagree about an integer id beyond int64: Rust rounds it
+   to a float (`"9223372036854776000"`), C# keeps it exact, and C++ refuses the
+   document with an unhelpful raw `std::out_of_range`. Three behaviours for one
+   input, none of them a defined error.
 
 Source facts behind the table (all at `ce9d3b7`):
 
@@ -259,15 +273,17 @@ Semantic/2 section 2.3, not string order, wherever a canonical order is needed.
 1. The three ports do not run the 1.4.1 id checks (float/bool ids accepted).
    Any option should include them.
 2. The ISON parsers underneath disagree on numeric tokens (`+1`, `1e-7`, an
-   integer beyond int64). Typed ids do not make a document portable until the
-   parser behaviour is pinned by the corpus (the semantic corpus records the
-   Python/TS/JS side).
+   integer beyond int64), and the C++ writer does not quote a string id that
+   looks like a number (section 2, items 3-5). Typed ids do not make a document
+   portable until the parser and writer behaviour is pinned by the corpus (the
+   semantic corpus, `vectors/semantic/`, records the Python/TS/JS side).
 3. Python, TS and JS currently decide twins by `int(text)`, so `7` and `"007"`
    are refused although the draft defines twins by canonical spelling and
    Rust/C#/C++ happen to accept the pair. If the three ports adopt typed ids,
    the twin test should be the spelling-based one in all six in the same
    release, or the ports will diverge in the other direction.
-4. No reason code in the draft covers an integer *id* beyond int64.
+4. No reason code in the draft covers an integer *id* beyond int64, and the
+   three ports currently give three different results for it (section 2, item 5).
 
 ## 6. Recommendation
 
@@ -279,7 +295,9 @@ order:
    changed. This makes the divergence visible in CI and gives a measurable
    target; it needs no library change.
 2. Implement the kind-tagged id with spelling-based lookup in the three ports,
-   with the 1.4.1 id checks, in one PR per port, and flip the cells to `pass`.
+   with the 1.4.1 id checks, a defined error for an id beyond int64, and a
+   writer that quotes every string id a reader would take for a number (today
+   only C++ fails to), in one PR per port, and flip the cells to `pass`.
 3. Ship it as Core 1.5.0 with a CHANGELOG note under a behaviour-change
    heading. Decide separately whether to introduce an enum id type in 2.0.
 4. Align the twin rule across all six ports to the canonical-spelling
@@ -299,17 +317,23 @@ integer ids is honest, B1 is not.
 
 ## 7. What was verified and what was not
 
-Verified by running code: Python, TS and JS behaviour (the semantic corpus
-branch records it as vectors); Rust and C# behaviour for every row marked "run"
-in section 2 (a small throwaway program per port that loads each document,
-writes it back and reloads it); the absence of any twin or id-type check in the
-three ports (read the source and ran the probes).
+Verified by running code: Python, TS and JS behaviour (the semantic corpus,
+`vectors/semantic/`, records it as vectors); Rust, C# and C++ behaviour for
+every row of the table in section 2 (a small throwaway program per port that
+loads each document and writes it back; the Rust and C# programs were run at
+`ce9d3b7` and again at `0dcfba5`, the C++ program at `0dcfba5`); the absence of
+any twin or id-type check in the three ports; the Rust, C# and C++ test suites
+at `7313e1e` (78, 392 and 3 of 3 executables passing; `0dcfba5` adds only
+corpus vectors, scripts and Python/TS/JS tests to that commit). The probes live
+outside the repo.
 
-Verified by reading source only: everything about C++; the API surface
-inventory (type definitions, which functions take ids, mention counts).
+Verified by reading source only: the API surface inventory (type definitions,
+which functions take ids, mention counts; the counts were re-checked at
+`0dcfba5` and are unchanged).
 
-Not verified: C++ behaviour at runtime; the Rust/C#/C++ test suites at this
-commit (not run for this RFC); `ison-cpp`'s numeric tokenisation; the
-culture-sensitivity of C#'s `IdText`; whether any downstream consumer relies on
-string-typed ids from these ports; how the receipt consumers would implement the
-`id_typing` field in B1; the effort in person-days of any option.
+Not verified: round trips through more than one port beyond the single `+1`
+case in section 2 (a systematic Python -> Rust -> Python and C++ -> Rust matrix
+was not run); the culture-sensitivity of C#'s `IdText`; whether any downstream
+consumer relies on string-typed ids from these ports; how the receipt consumers
+would implement the `id_typing` field in B1; the effort in person-days of any
+option.
