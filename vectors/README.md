@@ -48,8 +48,8 @@ Comparison is always `to_ison() + "\n"` against the file. A file ending in
 | `pass` | loads; directed and counts match; output is byte-identical to the file |
 | `pass:canonicalized` | loads; counts match; output equals the `canonical` file and is idempotent |
 | `pass:lossy` | loads; counts match; output differs for a documented port limitation; idempotent |
-| `defect` | loads without raising but contradicts the spec; directed and counts are pinned to what the port does and output must be idempotent; a Findings row below must name the vector |
-| `reject:<ErrorName>` | loading raises that port's error class of that name |
+| `defect` | loads without raising but contradicts the spec; directed and counts are pinned to what the port does and output must be idempotent; a Findings row below must name the vector. On an `out_of_domain` vector the spec says to refuse (`nodes` and `edges` both 0), the counts are not pinned and the Findings row records what the port loaded |
+| `reject:<ErrorName>` | loading raises that port's error class of that name (Rust: the `GraphError` variant name, e.g. `DuplicateNode`) |
 | `todo` | no runner for this port yet |
 
 Rules. Expectations are set from **observed** behaviour of the released port;
@@ -80,3 +80,29 @@ only meaningful for a green commit.
 | values/int64-extreme-values | ts, js | as above for property values | as above | known limitation - pass:lossy |
 | values/int-beyond-int64-inexact | ts, js | `100000000000000000001` is read as binary64 and re-emitted as `100000000000000000000`; the sibling `values/int-beyond-int64` (10^20) is `pass` only because that literal is exactly representable | as above - integers beyond 2^53 are not preserved unless exactly representable | known limitation - pass:lossy |
 | values/int-vs-integral-float | ts, js | `1.0` is re-emitted as `1` | CHANGELOG 1.4.0 known limitation; Semantic/2 treats both as INT64(1) | known limitation - pass:lossy |
+| ids/positive-int | rust | node ids are strings: an integer id is read as `"1"` and written back quoted, so it changes type on a round trip | Semantic/2: INT64(1) and STRING("1") are different identities | open - RFC 0001. The retyping also hides the value checks: compared with the quotes ignored, only the `int-beyond-int64` and `nonfinite` rows below differ. |
+| ids/negative-int | rust | node ids are strings: an integer id is read as `"1"` and written back quoted, so it changes type on a round trip | Semantic/2: INT64(1) and STRING("1") are different identities | open - RFC 0001. |
+| ids/string-negative | rust | node ids are strings: an integer id is read as `"1"` and written back quoted, so it changes type on a round trip | Semantic/2: INT64(1) and STRING("1") are different identities | open - RFC 0001. |
+| ids/int64-extremes | rust | node ids are strings: an integer id is read as `"1"` and written back quoted, so it changes type on a round trip | Semantic/2: INT64(1) and STRING("1") are different identities | open - RFC 0001. |
+| values/int-vs-integral-float | rust | node ids are strings: an integer id is read as `"1"` and written back quoted, so it changes type on a round trip | Semantic/2: INT64(1) and STRING("1") are different identities | open - RFC 0001. |
+| values/negative-zero | rust | node ids are strings: an integer id is read as `"1"` and written back quoted, so it changes type on a round trip | Semantic/2: INT64(1) and STRING("1") are different identities | open - RFC 0001. |
+| values/fractional-float | rust | node ids are strings: an integer id is read as `"1"` and written back quoted, so it changes type on a round trip | Semantic/2: INT64(1) and STRING("1") are different identities | open - RFC 0001. |
+| values/int64-extreme-values | rust | node ids are strings: an integer id is read as `"1"` and written back quoted, so it changes type on a round trip | Semantic/2: INT64(1) and STRING("1") are different identities | open - RFC 0001. |
+| values/null-elision | rust | node ids are strings: an integer id is read as `"1"` and written back quoted, so it changes type on a round trip | Semantic/2: INT64(1) and STRING("1") are different identities | open - RFC 0001. |
+| values/nfd-vs-nfc | rust | node ids are strings: an integer id is read as `"1"` and written back quoted, so it changes type on a round trip | Semantic/2: INT64(1) and STRING("1") are different identities | open - RFC 0001. |
+| values/string-looks-typed | rust | node ids are strings: an integer id is read as `"1"` and written back quoted, so it changes type on a round trip | Semantic/2: INT64(1) and STRING("1") are different identities | open - RFC 0001. |
+| values/quoting | rust | node ids are strings: an integer id is read as `"1"` and written back quoted, so it changes type on a round trip | Semantic/2: INT64(1) and STRING("1") are different identities | open - RFC 0001. |
+| structure/directed-two-way | rust | node ids are strings: an integer id is read as `"1"` and written back quoted, so it changes type on a round trip | Semantic/2: INT64(1) and STRING("1") are different identities | open - RFC 0001. |
+| structure/undirected-basic | rust | node ids are strings: an integer id is read as `"1"` and written back quoted, so it changes type on a round trip | Semantic/2: INT64(1) and STRING("1") are different identities | open - RFC 0001. |
+| structure/undirected-mirror-conflict | rust | node ids are strings: an integer id is read as `"1"` and written back quoted, so it changes type on a round trip | Semantic/2: INT64(1) and STRING("1") are different identities | open - RFC 0001. |
+| structure/explicit-directed-true | rust | node ids are strings: an integer id is read as `"1"` and written back quoted, so it changes type on a round trip | Semantic/2: INT64(1) and STRING("1") are different identities | open - RFC 0001. |
+| structure/self-loop | rust | node ids are strings: an integer id is read as `"1"` and written back quoted, so it changes type on a round trip | Semantic/2: INT64(1) and STRING("1") are different identities | open - RFC 0001. |
+| serialization/non-canonical-order | rust | node ids are strings: an integer id is read as `"1"` and written back quoted, so it changes type on a round trip | Semantic/2: INT64(1) and STRING("1") are different identities | open - RFC 0001. |
+| serialization/undirected-basic-isonl | rust | node ids are strings: an integer id is read as `"1"` and written back quoted, so it changes type on a round trip | Semantic/2: INT64(1) and STRING("1") are different identities | open - RFC 0001. |
+| serialization/negative-int-isonl | rust | node ids are strings: an integer id is read as `"1"` and written back quoted, so it changes type on a round trip | Semantic/2: INT64(1) and STRING("1") are different identities | open - RFC 0001. |
+| ids/float-id | rust | loads one node with the string id `"1.5"` | refused: INVALID_NODE_ID_TYPE | open - RFC 0001; counts not pinned (the spec expects no load) |
+| ids/bool-id | rust | loads one node with the string id `"true"` | refused: INVALID_NODE_ID_TYPE | open - RFC 0001; counts not pinned (the spec expects no load) |
+| values/int-beyond-int64 | rust | the integer is parsed as a float and written `100000000000000000000.0` | INTEGER_OUT_OF_INT64: no identity assigned | open - RFC 0001 §2 |
+| values/int-beyond-int64-inexact | rust | `100000000000000000001` comes back as the float `100000000000000000000.0` | as above | open - RFC 0001 §2 |
+| values/nonfinite-as-text | rust | the load is refused (`InvalidPropertyValue`): `nan` / `inf` are parsed as non-finite floats and `add_node` rejects them | identifiable: they are the strings `"nan"` / `"inf"`, written quoted | open - ison-rs parses `nan` as a float |
+| structure/unknown-block-kind | rust | the load is refused (`ParseError`: unknown block kind `table`) | identifiable: unknown block kinds are skipped | open - Rust is stricter than Python, TS and JS |
