@@ -258,6 +258,38 @@ class TestDirectednessRoundTrip:
         assert restored.edge_count() == g.edge_count()
         assert getattr(restored, dump)() == getattr(g, dump)()
 
+    # The #5 bug, in MultiGraph's own loader: bool("false") is True, so a
+    # quoted "false" used to load an undirected multigraph as directed.
+    @staticmethod
+    def _doc(directed_cell: str, *, isonl: bool = False) -> str:
+        if isonl:
+            lines = [f"meta.graph|format version directed|ison-graph-multigraph-v1 1 {directed_cell}",
+                     "nodes.p|id|1", "nodes.p|id|2"]
+        else:
+            lines = ["meta.graph", "format version directed",
+                     f"ison-graph-multigraph-v1 1 {directed_cell}", "",
+                     "nodes.p", "id", "1", "2"]
+        return "\n".join(lines) + "\n"
+
+    @pytest.mark.parametrize("cell", ['"false"', '"true"', "0", "1", "null", "no"])
+    @pytest.mark.parametrize("isonl", [False, True])
+    def test_non_boolean_directed_is_refused_not_coerced(self, cell, isonl):
+        load = MultiGraph.from_isonl if isonl else MultiGraph.from_ison
+        with pytest.raises(ValueError, match="bare token true or false"):
+            load(self._doc(cell, isonl=isonl))
+
+    @pytest.mark.parametrize("isonl", [False, True])
+    def test_bare_false_is_still_undirected(self, isonl):
+        load = MultiGraph.from_isonl if isonl else MultiGraph.from_ison
+        assert load(self._doc("false", isonl=isonl)).directed is False
+
+    def test_first_directed_row_wins_as_in_isongraph(self):
+        doc = ("meta.graph\nformat version directed\n"
+               "ison-graph-multigraph-v1 1 false\n"
+               "ison-graph-multigraph-v1 1 true\n\n"
+               "nodes.p\nid\n1\n")
+        assert MultiGraph.from_ison(doc).directed is False
+
     def test_undirected_mirrors_survive(self):
         g = MultiGraph(directed=False)
         g.add_node("p", 1)

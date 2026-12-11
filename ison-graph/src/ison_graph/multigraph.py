@@ -57,6 +57,7 @@ from . import (
     NodeNotFoundError,
     NodeRef,
     _check_unique_columns,
+    _declared_directed,
     _resolve_ref,
 )
 
@@ -459,14 +460,10 @@ class MultiGraph(ISONGraph):
     def _build(cls, doc: Any, name: str) -> "MultiGraph":
         """Shared block walk for from_ison/from_isonl."""
         _check_unique_columns(doc)
-        directed = True
-        for block in doc.blocks:
-            if block.kind == "meta" and block.name == "graph":
-                for row in block.rows:
-                    if "directed" in row:
-                        directed = bool(row["directed"])
-
-        graph = cls(name=name, directed=directed)
+        # Same strict reading as ISONGraph: a quoted "false" is a string, not
+        # a boolean, and the first directed row wins.
+        declared = _declared_directed(doc)
+        graph = cls(name=name, directed=True if declared is None else declared)
 
         # Nodes first regardless of block order - the canonical writer
         # sorts blocks by name, which puts 'edges' before 'nodes'.
