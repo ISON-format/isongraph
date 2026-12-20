@@ -238,13 +238,35 @@ export class InvalidPropertyValueError extends GraphError {
  * comment and loses the whole block.
  */
 export class InvalidPropertyNameError extends GraphError {
-  constructor(public readonly kind: string, public readonly propertyName: string) {
+  constructor(
+    public readonly kind: string,
+    public readonly propertyName: string,
+    reason?: string,
+  ) {
     super(
-      `${kind} name ${JSON.stringify(propertyName)} cannot be encoded: ` +
-      `property names must not be empty, start with '#', or contain ` +
-      `whitespace, ':', '|', '"', '\\' or '.'`
+      reason !== undefined
+        ? `${kind} name ${JSON.stringify(propertyName)} cannot be used: ${reason}`
+        : `${kind} name ${JSON.stringify(propertyName)} cannot be encoded: ` +
+          `property names must not be empty, start with '#', or contain ` +
+          `whitespace, ':', '|', '"', '\\' or '.'`
     );
     this.name = "InvalidPropertyNameError";
+  }
+}
+
+/**
+ * A document block declares the same column twice. The reader keys a row by
+ * column name, so a second `id` (or `source`) column silently replaces the
+ * first: `nodes.T / id id / b b` is read as a node named `b` with no trace of
+ * the other value. Refused instead of guessed at.
+ */
+export class DuplicateColumnError extends GraphError {
+  constructor(public readonly block: string, public readonly column: string) {
+    super(
+      `Block ${JSON.stringify(block)} declares column ${JSON.stringify(column)} ` +
+      `more than once; a row cannot carry two values for one column.`
+    );
+    this.name = "DuplicateColumnError";
   }
 }
 
@@ -385,6 +407,73 @@ export class ISONGraph {
     }
   }
 
+  /**
+   * Property names that are columns of a node row. A property of the same
+   * name would be written as a second column and replace the real value on
+   * reload (`addNode('T', 'a', {id: 'b'})` came back as node 'b'). Reserved
+   * per context, not globally: a node may carry `source` and an edge may
+   * carry `id`, because neither is a column there.
+   */
+  private static readonly _NODE_STRUCTURAL: ReadonlySet<string> = new Set(['id']);
+
+  /** Property names that are columns of an edge row. */
+  private static readonly _EDGE_STRUCTURAL: ReadonlySet<string> = new Set(['source', 'target']);
+
+  /** Reject a property that shares a name with a structural column. */
+  private static _checkStructuralNames(
+    kind: string,
+    properties: Properties,
+    reserved: ReadonlySet<string>,
+  ): void {
+    for (const name of Object.keys(properties || {})) {
+      if (reserved.has(name)) {
+        throw new InvalidPropertyNameError(
+          kind,
+          name,
+          `${JSON.stringify(name)} is a structural column of this row, so a ` +
+          `property of that name would overwrite it on reload ` +
+          `(reserved: ${JSON.stringify([...reserved].sort())})`,
+        );
+      }
+    }
+  }
+
+  /**
+   * Re-check every property object against the structural columns.
+   * `node.properties` and `edge.properties` are plain objects callers may
+   * write to after creation, which no creation-time check can see. Run
+   * before serialization so a collision is an error here rather than a
+   * duplicate column in the output.
+   */
+  private _checkStructuralIntegrity(): void {
+    for (const typeNodes of this._nodes.values()) {
+      for (const node of typeNodes.values()) {
+        ISONGraph._checkStructuralNames('Node property', node.properties, ISONGraph._NODE_STRUCTURAL);
+      }
+    }
+    for (const edges of this._edges.values()) {
+      for (const edge of edges) {
+        ISONGraph._checkStructuralNames('Edge property', edge.properties, ISONGraph._EDGE_STRUCTURAL);
+      }
+    }
+  }
+
+  /**
+   * Refuse a nodes/edges block that declares one column twice. Rows are
+   * keyed by column name, so by the time a row is read the duplicate has
+   * been collapsed; the declared field list still has it.
+   */
+  private static _checkUniqueColumns(doc: Document): void {
+    for (const block of doc.blocks) {
+      if (block.kind !== "nodes" && block.kind !== "edges") continue;
+      const seen = new Set<string>();
+      for (const column of block.fields) {
+        if (seen.has(column)) throw new DuplicateColumnError(`${block.kind}.${block.name}`, column);
+        seen.add(column);
+      }
+    }
+  }
+
   /** Reject property values that change type on a round trip (non-finite numbers). */
   private static _checkPropertyValues(kind: string, properties: Properties): void {
     for (const [name, value] of Object.entries(properties || {})) {
@@ -425,6 +514,7 @@ export class ISONGraph {
     ISONGraph._checkNodeIdType(nodeId);
     ISONGraph._checkIdentifier('Node id', nodeId);
     ISONGraph._checkPropertyNames('Node property', properties);
+    ISONGraph._checkStructuralNames('Node property', properties, ISONGraph._NODE_STRUCTURAL);
     ISONGraph._checkPropertyValues('Node property', properties);
 
     if (!this._nodes.has(nodeType)) {
@@ -512,6 +602,7 @@ export class ISONGraph {
   /** Update node properties */
   updateNode(nodeType: string, nodeId: number | string, properties: Properties): Node {
     ISONGraph._checkPropertyNames('Node property', properties);
+    ISONGraph._checkStructuralNames('Node property', properties, ISONGraph._NODE_STRUCTURAL);
     ISONGraph._checkPropertyValues('Node property', properties);
     const node = this.getNode(nodeType, nodeId);
     Object.assign(node.properties, properties);
@@ -567,6 +658,7 @@ export class ISONGraph {
   addEdge(relType: string, source: NodeRef, target: NodeRef, properties: Properties = {}): Edge {
     ISONGraph._checkIdentifier('Relationship type', relType);
     ISONGraph._checkPropertyNames('Edge property', properties);
+    ISONGraph._checkStructuralNames('Edge property', properties, ISONGraph._EDGE_STRUCTURAL);
     ISONGraph._checkPropertyValues('Edge property', properties);
 
     // Validate nodes exist
@@ -1297,6 +1389,7 @@ export class ISONGraph {
    * back as the number 1.
    */
   private _document(): Document {
+    this._checkStructuralIntegrity();
     const blocks: Block[] = [];
 
     // Directedness is graph semantics: an undirected graph that reloads as
@@ -1432,6 +1525,7 @@ export class ISONGraph {
 
   static fromIson(text: string, name: string = "graph"): ISONGraph {
     const doc = parse(text);
+    ISONGraph._checkUniqueColumns(doc);
     const graph = new ISONGraph(name, ISONGraph._declaredDirected(doc) ?? true);
 
     // Nodes first regardless of block order - the canonical writer sorts

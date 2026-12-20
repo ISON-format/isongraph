@@ -18,6 +18,8 @@ import {
   DuplicateEdgeError,
   InvalidIdentifierError,
   InvalidPropertyValueError,
+  InvalidPropertyNameError,
+  DuplicateColumnError,
   type Properties,
 } from './index';
 
@@ -1090,5 +1092,38 @@ describe('Identity integrity', () => {
       g.addNode('T', '01');
       expect(g.nodeCount()).toBe(2);
     });
+  });
+});
+
+describe('Structural field contexts (C01)', () => {
+  it('names the property and the reason in the error', () => {
+    const g = new ISONGraph();
+    expect(() => g.addNode('T', 'a', { id: 'b' })).toThrow(InvalidPropertyNameError);
+    expect(() => g.addNode('T', 'a', { id: 'b' })).toThrow(/structural column/);
+  });
+
+  it('lets a simple-graph edge carry a key property', () => {
+    const g = new ISONGraph();
+    g.addNode('T', 'a');
+    g.addNode('T', 'b');
+    g.addEdge('R', ['T', 'a'], ['T', 'b'], { key: 'k1' });
+    expect(ISONGraph.fromIson(g.toIson()).toIson()).toBe(g.toIson());
+  });
+
+  it('raises a specific DuplicateColumnError', () => {
+    let caught: unknown;
+    try {
+      ISONGraph.fromIson('nodes.T\nid id\nb b');
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(DuplicateColumnError);
+    expect((caught as DuplicateColumnError).column).toBe('id');
+    expect((caught as DuplicateColumnError).block).toBe('nodes.T');
+  });
+
+  it('only checks the blocks the graph reads', () => {
+    const doc = 'nodes.T\nid\n1\n\ntable.other\na a\n1 2';
+    expect(ISONGraph.fromIson(doc).nodeCount()).toBe(1);
   });
 });
