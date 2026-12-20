@@ -44,6 +44,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `scripts/corpus_digest.py` leaves `semantic/` out of the Core corpus digest
   and `scripts/corpus_receipt.py` leaves it out of `corpus_commit`, so the six
   Core Conformance Receipts are unchanged by it.
+- **`DuplicateColumnError`** (Python, TypeScript, JavaScript), a `GraphError`
+  raised when a `nodes` or `edges` block declares the same column twice. It
+  carries `block` and `column`. See *Changed - behaviour* below.
 
 ### Fixed
 
@@ -73,6 +76,111 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   now stated next to the bit-identical guarantee, with a parity test in
   Python, TypeScript, JavaScript and C# (C# already ordered by code unit; Rust
   and C++ have no layout).
+
+### Changed - behaviour (Python, TypeScript, JavaScript)
+
+Two identity bugs, found by an external review of 1.4.1 and reproduced in all
+three ports before being fixed. One makes the libraries stricter, the other
+more permissive; read both.
+
+- **A property can no longer overwrite a structural column (stricter).**
+  `g.add_node("T", "a", id="b")` was accepted and written as
+
+  ```
+  nodes.T
+  id id
+  b b
+  ```
+
+  The reader keys a row by column name, so the second `id` replaced the
+  first and the node came back as `b` - the original identity gone, with no
+  error anywhere. Now refused, per context rather than globally:
+
+  | Row | Reserved property names |
+  |---|---|
+  | node | `id` |
+  | edge | `source`, `target` |
+  | MultiGraph edge (Python) | `source`, `target`, `key` |
+
+  A node may still carry `source` or `target`, an edge may still carry `id`,
+  and a simple-graph edge may still carry `key`: none of those is a column in
+  that row. The check runs in `add_node`, `update_node` and `add_edge`
+  (`addNode`, `updateNode`, `addEdge`) before any state changes, and raises
+  `InvalidPropertyNameError` with the reason. `node.properties` and
+  `edge.properties` are plain dicts that callers can write to afterwards, so
+  `to_ison` / `to_isonl` re-check them and raise instead of emitting a
+  duplicate column. A document that declares a column twice is refused on
+  load with `DuplicateColumnError`, in ISON and ISONL.
+
+- **`"01"` and `1` are different ids, in either insertion order
+  (more permissive).** Twins were decided by `int(text)`, so `"01"` counted
+  as the twin of `1` when `1` was already present but not the other way
+  round: `add_node("01")` then `add_node(1)` succeeded, the reverse raised
+  `DuplicateNodeError`, and a document's byte output and loadability
+  depended on row order. Only a canonical decimal spelling is a twin now
+  (`0` or `-?[1-9][0-9]*`, RFC 0001 section 5.3):
+
+  | Pair | Before | Now |
+  |---|---|---|
+  | `1` / `"1"`, `-1` / `"-1"`, `0` / `"0"` | refused | refused (unchanged) |
+  | `"01"` / `1`, `"007"` / `7`, `"00"` / `0`, `"-0"` / `0` | order-dependent | both accepted |
+  | `"+1"` / `1` | accepted | accepted (unchanged) |
+
+  The same predicate decides reference resolution, so a `:T:01` that names no
+  node no longer resolves silently to node `1`: it is an error, as is `:T:-0`.
+  Reloading a graph that holds `"007"` and `7` now works in every order.
+
+- **ISONQL `type:id` tokens follow the same rule (Python).** `int(text)` also
+  accepts `"01"`, `"+1"`, `"-0"`, `"1_0"` (ten) and non-ASCII digits, so
+  `person:01` addressed node `1` and `person:1_0` addressed node `10`. Those
+  tokens now name the string ids they spell. TypeScript and JavaScript
+  already compared `String(parseInt(x)) === x` here and are unchanged.
+
+The semantic corpus vector `ids/leading-zero-not-twin` is `pass:canonicalized`
+in Python, TypeScript and JavaScript (it was `reject:DuplicateNodeError`),
+with a `.canonical.ison` file because the canonical writer lists `"007"`
+before `7`, and its finding is closed. Rust, C# and C++ are not changed by
+this release and have no runner for that vector yet; whether they share the
+structural-column collision has not been checked.
+
+### Migrating
+
+- **Search your data for the first bug before upgrading.** A graph built with
+  a property named `id` (or `source` / `target` on an edge) has been writing
+  a second column for as long as it existed. Those files now raise
+  `DuplicateColumnError` on load, which is the quickest way to find them:
+
+  ```python
+  from pathlib import Path
+  from ison_graph import ISONGraph, DuplicateColumnError
+
+  for path in Path("graphs").rglob("*.ison*"):
+      loader = ISONGraph.from_isonl if path.suffix == ".isonl" else ISONGraph.from_ison
+      try:
+          loader(path.read_text(encoding="utf-8"))
+      except DuplicateColumnError as e:
+          print(path, e.block, e.column)
+  ```
+
+  The library cannot repair these files. The reader had already collapsed the
+  two columns, so the original id is not recoverable from the file - rebuild
+  it from the source data. Where the property was meant to be data, rename it
+  (`id` -> `external_id`, `source` -> `origin`) at your boundary; where two
+  records shared an overwritten id they may also have merged into one node.
+- **Stricter calls now raise.** Code that passed `id=` to `add_node`, or
+  `source=` / `target=` in an edge's properties, fails at the call instead of
+  at reload. That was always a bug in the caller; the fix just makes it loud.
+- **More ids are accepted.** If you refused `"01"`-style ids at your boundary
+  only because the library did, that guard can go. If you relied on `"01"`
+  resolving to node `1`, address it as `1`.
+- **Nothing changes in the bytes of a valid graph.** Output for a graph that
+  never hit either bug is identical to 1.4.1, so content-addressed caches
+  stay warm.
+- **Still open, unchanged here:** an integer id or property beyond 2^53
+  comes back rounded in TypeScript and JavaScript, and ison-ts writes some
+  strings bare that Python and JavaScript quote (`1e-7`, `+1`, `8.95E-14`).
+  Both are in the parsers underneath, not in this repository. Until they are
+  fixed, carry long numeric identifiers as strings.
 
 ## [1.4.1] — 2026-11-05
 
