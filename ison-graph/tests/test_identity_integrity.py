@@ -209,3 +209,28 @@ class TestRemovalAndReinsertion:
         g.add_node("T", "01")
         g.add_node("T", 1)
         assert g.node_count() == 2
+
+
+class TestIsonqlReferenceSpelling:
+    """An ISONQL ``type:id`` token follows the same rule as a document
+    reference: only a canonical decimal spelling names an integer."""
+
+    @pytest.fixture
+    def parser(self):
+        from ison_graph.query import ISONQLParser
+
+        return ISONQLParser()
+
+    @pytest.mark.parametrize("text,expected", [
+        ("1", 1), ("-1", -1), ("0", 0), ("10", 10),
+    ])
+    def test_canonical_spelling_is_an_integer(self, parser, text, expected):
+        node_ref = parser._parse_node_ref(f"T:{text}")
+        assert node_ref == ("T", expected)
+        assert type(node_ref[1]) is int
+
+    @pytest.mark.parametrize("text", ["01", "007", "-0", "+1", "1_0", "00", "٣"])
+    def test_non_canonical_spelling_stays_a_string(self, parser, text):
+        """``int("1_0")`` is 10, ``int("+1")`` is 1 and ``int("٣")`` is 3, but
+        none of them is the spelling of that integer."""
+        assert parser._parse_node_ref(f"T:{text}") == ("T", text)

@@ -55,9 +55,11 @@ from enum import Enum
 # Import from parent package - these will be available when used within ison_graph
 try:
     from . import ISONGraph, Node, Edge, NodeRef, Direction, Path
+    from . import _is_canonical_int_text
 except ImportError:
     # Fallback for standalone testing
     from ison_graph import ISONGraph, Node, Edge, NodeRef, Direction, Path
+    from ison_graph import _is_canonical_int_text
 
 __version__ = "1.4.1"
 __author__ = "Mahesh Vaikri"
@@ -816,11 +818,11 @@ class ISONQLParser:
         if len(parts) >= 2:
             node_type = parts[0]
             node_id = parts[1]
-            # Try to convert to int
-            try:
+            # Only a canonical decimal spelling names an integer id. int()
+            # also takes "01", "+1", "-0", "1_0" and non-ASCII digits, none
+            # of which is the spelling of the integer it yields.
+            if _is_canonical_int_text(node_id):
                 node_id = int(node_id)
-            except ValueError:
-                pass
             return (node_type, node_id)
 
         raise ValueError(f"Invalid node reference: {token}. Expected format: type:id")
