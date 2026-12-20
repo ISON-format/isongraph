@@ -234,3 +234,69 @@ class TestIsonqlReferenceSpelling:
         """``int("1_0")`` is 10, ``int("+1")`` is 1 and ``int("٣")`` is 3, but
         none of them is the spelling of that integer."""
         assert parser._parse_node_ref(f"T:{text}") == ("T", text)
+
+
+class TestStructuralFieldContexts:
+    """Reserved names are per context, and the errors say which."""
+
+    def test_reserved_name_error_names_the_property_and_the_reason(self):
+        from ison_graph import InvalidPropertyNameError
+
+        g = ISONGraph()
+        with pytest.raises(InvalidPropertyNameError, match="structural column"):
+            g.add_node("T", "a", id="b")
+
+    def test_simple_graph_edge_may_carry_a_key_property(self):
+        g = ISONGraph()
+        g.add_node("T", "a")
+        g.add_node("T", "b")
+        g.add_edge("R", ("T", "a"), ("T", "b"), key="k1")
+        h = ISONGraph.from_ison(g.to_ison())
+        assert h.to_ison() == g.to_ison()
+
+    def test_duplicate_column_error_is_specific(self):
+        from ison_graph import DuplicateColumnError
+
+        with pytest.raises(DuplicateColumnError) as info:
+            ISONGraph.from_ison("nodes.T\nid id\nb b")
+        assert info.value.column == "id"
+        assert info.value.block == "nodes.T"
+
+    def test_unrelated_blocks_may_repeat_a_column_name(self):
+        """Only the blocks the graph reads are checked."""
+        doc = "nodes.T\nid\n1\n\ntable.other\na a\n1 2"
+        assert ISONGraph.from_ison(doc).node_count() == 1
+
+
+class TestMultiGraphStructuralFields:
+    @staticmethod
+    def _graph():
+        from ison_graph.multigraph import MultiGraph
+
+        g = MultiGraph()
+        g.add_node("T", "a")
+        g.add_node("T", "b")
+        return g
+
+    def test_node_id_property_is_rejected(self):
+        with pytest.raises(GraphError):
+            self._graph().add_node("T", "c", id="d")
+
+    def test_mutated_edge_key_property_is_caught_at_serialization(self):
+        g = self._graph()
+        edge = g.add_edge("R", ("T", "a"), ("T", "b"))
+        edge.properties["key"] = 7
+        with pytest.raises(GraphError):
+            g.to_ison()
+
+    def test_duplicate_key_column_in_a_document_is_refused(self):
+        from ison_graph.multigraph import MultiGraph
+
+        doc = (
+            "meta.graph\nformat version directed\n"
+            '"ison-graph-multigraph-v1" 1 true\n\n'
+            "nodes.T\nid\na\nb\n\n"
+            "edges.R\nsource target key key\n:T:a :T:b 0 1"
+        )
+        with pytest.raises(GraphError):
+            MultiGraph.from_ison(doc)

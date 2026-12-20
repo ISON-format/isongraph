@@ -56,6 +56,7 @@ from . import (
     ISONGraph,
     NodeNotFoundError,
     NodeRef,
+    _check_unique_columns,
     _resolve_ref,
 )
 
@@ -132,6 +133,10 @@ class MultiGraph(ISONGraph):
     #: argument here or a property trying to use a reserved name.
     _supports_edge_keys = True
 
+    #: ``key`` is a column of a multigraph edge row, so it cannot also be a
+    #: property: it would be written twice and the real key replaced.
+    _EDGE_STRUCTURAL = frozenset({"source", "target", "key"})
+
     def __init__(self, name: str = "graph", directed: bool = True):
         super().__init__(name=name, directed=directed)
         # triple -> {key: edge}, insertion-ordered. Without this, key
@@ -199,6 +204,7 @@ class MultiGraph(ISONGraph):
         """
         self._check_identifier('Relationship type', rel_type)
         self._check_property_names('Edge property', properties)
+        self._check_structural_names('Edge property', properties, self._EDGE_STRUCTURAL)
         self._check_property_values('Edge property', properties)
 
         if key is not None and (isinstance(key, bool) or not isinstance(key, int)
@@ -364,6 +370,7 @@ class MultiGraph(ISONGraph):
         ordered on the first column alone and needed a compensating sort
         here, which is why the dependency floor is 1.0.5.
         """
+        self._check_structural_integrity()
         blocks = [Block(
             kind="meta",
             name="graph",
@@ -451,6 +458,7 @@ class MultiGraph(ISONGraph):
     @classmethod
     def _build(cls, doc: Any, name: str) -> "MultiGraph":
         """Shared block walk for from_ison/from_isonl."""
+        _check_unique_columns(doc)
         directed = True
         for block in doc.blocks:
             if block.kind == "meta" and block.name == "graph":

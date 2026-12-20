@@ -268,14 +268,35 @@ class InvalidPropertyNameError(GraphError):
     #: Rejected only in first position; see the class docstring.
     INVALID_PREFIXES = ('#',)
 
-    def __init__(self, kind: str, name: str):
+    def __init__(self, kind: str, name: str, reason: Optional[str] = None):
         self.kind = kind
         self.name = name
+        if reason is not None:
+            super().__init__(f"{kind} name {name!r} cannot be used: {reason}")
+            return
         super().__init__(
             f"{kind} name {name!r} cannot be encoded: property names must "
             f"not be empty, start with '#' (read as a comment, losing the "
             f"whole block), or contain whitespace, ':', '|', '\"', '\\' or "
             f"'.' (a dot path would not survive the round trip)."
+        )
+
+
+class DuplicateColumnError(GraphError):
+    """A document block declares the same column twice.
+
+    The reader keys a row by column name, so a second ``id`` (or ``source``)
+    column silently replaces the first: ``nodes.T / id id / b b`` is read as
+    a node named ``b`` with no trace of the other value. Refused instead of
+    guessed at.
+    """
+
+    def __init__(self, block: str, column: str):
+        self.block = block
+        self.column = column
+        super().__init__(
+            f"Block {block!r} declares column {column!r} more than once; "
+            f"a row cannot carry two values for one column."
         )
 
 
@@ -391,6 +412,23 @@ def _reject_if_multigraph(doc: Document) -> None:
                     raise ValueError(_MULTIGRAPH_REJECTION)
 
 
+def _check_unique_columns(doc: Document) -> None:
+    """Raise if a nodes/edges block declares one column twice.
+
+    Rows are dicts keyed by column name, so by the time a row is read the
+    duplicate has already been collapsed and the loss cannot be seen. The
+    declared field list still has it.
+    """
+    for block in doc.blocks:
+        if block.kind not in ("nodes", "edges"):
+            continue
+        seen: Set[str] = set()
+        for column in block.fields:
+            if column in seen:
+                raise DuplicateColumnError(f"{block.kind}.{block.name}", column)
+            seen.add(column)
+
+
 # =============================================================================
 # ISONGraph - Main Graph Class
 # =============================================================================
@@ -435,6 +473,17 @@ class ISONGraph:
         # Edge uniqueness set
         self._edge_set: Set[AnyEdgeKey] = set()
 
+    #: Property names that are columns of a node row. A property of the same
+    #: name would be written as a second column and replace the real value
+    #: on reload (``add_node('T', 'a', id='b')`` came back as node ``b``).
+    #: Reserved per context, not globally: a node may carry ``source`` and
+    #: an edge may carry ``id``, because neither is a column there.
+    _NODE_STRUCTURAL = frozenset({"id"})
+
+    #: Property names that are columns of an edge row. MultiGraph adds its
+    #: ``key`` column.
+    _EDGE_STRUCTURAL = frozenset({"source", "target"})
+
     # =========================================================================
     # Node Operations
     # =========================================================================
@@ -469,6 +518,37 @@ class ISONGraph:
         for name in properties:
             if not name or name.startswith(prefixes) or any(ch in name for ch in bad):
                 raise InvalidPropertyNameError(kind, name)
+
+    @staticmethod
+    def _check_structural_names(
+        kind: str, properties: Dict[str, Any], reserved: "frozenset[str]"
+    ) -> None:
+        """Reject a property that shares a name with a structural column."""
+        for name in properties:
+            if name in reserved:
+                raise InvalidPropertyNameError(
+                    kind, name,
+                    f"{name!r} is a structural column of this row, so a "
+                    f"property of that name would overwrite it on reload "
+                    f"(reserved: {sorted(reserved)})",
+                )
+
+    def _check_structural_integrity(self) -> None:
+        """Re-check every property mapping against the structural columns.
+
+        ``Node.properties`` and ``Edge.properties`` are plain dicts that
+        callers may write to after creation, which no creation-time check
+        can see. Run before serialization so a collision is an error here
+        rather than a duplicate column in the output.
+        """
+        for type_nodes in self._nodes.values():
+            for node in type_nodes.values():
+                self._check_structural_names(
+                    'Node property', node.properties, self._NODE_STRUCTURAL)
+        for edges in self._edges.values():
+            for edge in edges:
+                self._check_structural_names(
+                    'Edge property', edge.properties, self._EDGE_STRUCTURAL)
 
     @staticmethod
     def _check_property_values(kind: str, properties: Dict[str, Any]) -> None:
@@ -517,6 +597,8 @@ class ISONGraph:
         Raises:
             InvalidIdentifierError: If node_type or node_id contains ':' or
                 '|', or node_id is not a str or int
+            InvalidPropertyNameError: If a property name cannot be encoded,
+                or is ``id`` (the node's own column)
             InvalidPropertyValueError: If a property is a non-finite float
             DuplicateNodeError: If node already exists
         """
@@ -524,6 +606,7 @@ class ISONGraph:
         self._check_node_id_type(node_id)
         self._check_identifier('Node id', node_id)
         self._check_property_names('Node property', properties)
+        self._check_structural_names('Node property', properties, self._NODE_STRUCTURAL)
         self._check_property_values('Node property', properties)
 
         if node_id in self._nodes[node_type]:
@@ -608,6 +691,7 @@ class ISONGraph:
     ) -> Node:
         """Update node properties"""
         self._check_property_names('Node property', properties)
+        self._check_structural_names('Node property', properties, self._NODE_STRUCTURAL)
         self._check_property_values('Node property', properties)
         node = self.get_node(node_type, node_id)
         node.properties.update(properties)
@@ -671,6 +755,7 @@ class ISONGraph:
         """
         self._check_identifier('Relationship type', rel_type)
         self._check_property_names('Edge property', properties)
+        self._check_structural_names('Edge property', properties, self._EDGE_STRUCTURAL)
         self._check_property_values('Edge property', properties)
 
         # Validate nodes exist
@@ -1292,6 +1377,7 @@ class ISONGraph:
         space produced output that would not reparse, while the same graph
         went through the canonical writer intact.
         """
+        self._check_structural_integrity()
         blocks = []
 
         # Directedness is graph semantics, not a presentation choice: an
@@ -1416,6 +1502,7 @@ class ISONGraph:
     def _build(cls, doc: Document, name: str) -> 'ISONGraph':
         """Shared block walk for from_ison/from_isonl."""
         _reject_if_multigraph(doc)
+        _check_unique_columns(doc)
 
         directed = _declared_directed(doc)
         graph = cls(name=name, directed=True if directed is None else directed)
@@ -1768,6 +1855,7 @@ __all__ = [
     'DuplicateEdgeError',
     'InvalidIdentifierError',
     'InvalidPropertyNameError',
+    'DuplicateColumnError',
     'InvalidPropertyValueError',
 
     # Format markers
