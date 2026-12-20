@@ -322,10 +322,27 @@ _MULTIGRAPH_REJECTION = (
 #: it accepts Unicode digits that ``int()`` then refuses.
 _INT_TEXT = re.compile(r"-?[0-9]+")
 
+#: The *canonical* decimal spelling of an integer: what ``str(int(...))``
+#: writes. ``01``, ``007``, ``-0`` and ``00`` are integer-shaped but are not
+#: the spelling of any integer, so they name strings, not integers. Only
+#: canonical spellings can be twins of an integer id (RFC 0001 section 5.3);
+#: deciding twins by ``int(text)`` made admission depend on insertion order,
+#: and made ``:T:01`` resolve to node ``1``.
+_CANONICAL_INT_TEXT = re.compile(r"0|-?[1-9][0-9]*")
+
+
+def _is_canonical_int_text(text: str) -> bool:
+    """True if ``text`` is the one canonical decimal spelling of an int."""
+    return _CANONICAL_INT_TEXT.fullmatch(text) is not None
+
 
 def _ref_id(text: str) -> Union[int, str]:
-    """The id an unquoted reference/pattern spells, when no node settles it."""
-    return int(text) if _INT_TEXT.fullmatch(text) else text
+    """The id an unquoted reference/pattern spells, when no node settles it.
+
+    Only a canonical integer spelling names an integer; ``:T:01`` names the
+    string ``"01"`` and must not reach node ``1``.
+    """
+    return int(text) if _is_canonical_int_text(text) else text
 
 
 def _resolve_ref(graph: "ISONGraph", ref: Reference) -> NodeRef:
@@ -516,7 +533,10 @@ class ISONGraph:
         # cannot: both write as ':p:1'. Two nodes whose ids differ only by
         # type are therefore addressable in memory and indistinguishable on
         # the wire, and reloading collapses them - so refuse the second.
-        if isinstance(node_id, str) and _INT_TEXT.fullmatch(node_id):
+        # Only a canonical spelling is a twin: "01" and 1 write as ':p:01'
+        # and ':p:1', which a reference does tell apart, so they are two
+        # nodes in either insertion order.
+        if isinstance(node_id, str) and _is_canonical_int_text(node_id):
             twin: Union[int, str] = int(node_id)
         elif isinstance(node_id, int):
             twin = str(node_id)
