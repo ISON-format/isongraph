@@ -932,3 +932,161 @@ describe('meta.graph is validated, not coerced', () => {
     }
   );
 });
+
+// =============================================================================
+// Identity integrity (Core review C01, C03). Written test-first: these FAIL on
+// 1.4.1 and describe what the fix must deliver. C03 follows RFC 0001 5.3/6.4 -
+// two ids are twins only when their canonical decimal spelling is identical
+// (1 / "1", -1 / "-1"). "01", "007", "-0", "+1" are distinct identities.
+// =============================================================================
+
+describe('Identity integrity', () => {
+  describe('C01 structural field collision', () => {
+    it('rejects a node property named id', () => {
+      const g = new ISONGraph();
+      expect(() => g.addNode('T', 'a', { id: 'b' })).toThrow(GraphError);
+    });
+
+    it('a rejected add leaves the graph untouched', () => {
+      const g = new ISONGraph();
+      g.addNode('T', 'keep');
+      expect(() => g.addNode('T', 'a', { id: 'b' })).toThrow(GraphError);
+      expect(g.hasNode('T', 'a')).toBe(false);
+      expect(g.nodeCount()).toBe(1);
+    });
+
+    it('updateNode cannot introduce an id property', () => {
+      const g = new ISONGraph();
+      const node = g.addNode('T', 'a', { name: 'x' });
+      expect(() => g.updateNode('T', 'a', { id: 'b' })).toThrow(GraphError);
+      expect({ ...node.properties }).toEqual({ name: 'x' });
+    });
+
+    it('rejects edge properties named source or target', () => {
+      const g = new ISONGraph();
+      g.addNode('T', 'a');
+      g.addNode('T', 'b');
+      expect(() => g.addEdge('R', ['T', 'a'], ['T', 'b'], { source: ':T:b' })).toThrow(GraphError);
+      expect(() => g.addEdge('R', ['T', 'a'], ['T', 'b'], { target: ':T:a' })).toThrow(GraphError);
+      expect(g.edgeCount()).toBe(0);
+    });
+
+    it('catches a mutated property object before serialization', () => {
+      const g = new ISONGraph();
+      const node = g.addNode('T', 'a');
+      node.properties.id = 'b';
+      expect(() => g.toIson()).toThrow(GraphError);
+      expect(() => g.toIsonl()).toThrow(GraphError);
+    });
+
+    it('catches a mutated edge property object before serialization', () => {
+      const g = new ISONGraph();
+      g.addNode('T', 'a');
+      g.addNode('T', 'b');
+      const edge = g.addEdge('R', ['T', 'a'], ['T', 'b']);
+      edge.properties.source = ':T:b';
+      expect(() => g.toIson()).toThrow(GraphError);
+    });
+
+    it('keeps names that only resemble structural ones legal', () => {
+      const g = new ISONGraph();
+      g.addNode('T', 'a', { source: 's', target: 't' });
+      g.addNode('T', 'b');
+      g.addEdge('R', ['T', 'a'], ['T', 'b'], { id: 'e1' });
+      const h = ISONGraph.fromIson(g.toIson());
+      expect({ ...h.getNode('T', 'a').properties }).toEqual({ source: 's', target: 't' });
+      expect(h.toIson()).toBe(g.toIson());
+    });
+
+    it('refuses a duplicate node column in a document', () => {
+      expect(() => ISONGraph.fromIson('nodes.T\nid id\nb b')).toThrow(GraphError);
+    });
+
+    it('refuses a duplicate edge column in a document', () => {
+      const doc = 'nodes.T\nid\n1\n2\nedges.R\nsource target source\n:T:1 :T:2 :T:2';
+      expect(() => ISONGraph.fromIson(doc)).toThrow(GraphError);
+    });
+
+    it('refuses a duplicate column in ISONL', () => {
+      expect(() => ISONGraph.fromIsonl('nodes.T|id id|b b')).toThrow(GraphError);
+    });
+  });
+
+  describe('C03 order-independent admission', () => {
+    const NOT_TWINS = [
+      ['01', 1], ['007', 7], ['-0', 0], ['+1', 1], ['00', 0],
+    ];
+    const TWINS = [
+      [1, '1'], [-1, '-1'], [0, '0'], [10, '10'],
+    ];
+    const build = (order, edge = true) => {
+      const g = new ISONGraph();
+      for (const id of order) g.addNode('T', id);
+      if (edge && order.length === 2) g.addEdge('R', ['T', order[0]], ['T', order[1]]);
+      return g;
+    };
+
+    it.each(NOT_TWINS)('admits %j and %j in either order', (a, b) => {
+      for (const order of [[a, b], [b, a]]) {
+        const g = build(order);
+        expect(g.hasNode('T', a)).toBe(true);
+        expect(g.hasNode('T', b)).toBe(true);
+        expect(g.nodeCount()).toBe(2);
+      }
+    });
+
+    it.each(NOT_TWINS)('round-trips %j and %j as two nodes', (a, b) => {
+      const g = build([a, b]);
+      const h = ISONGraph.fromIson(g.toIson());
+      expect(h.nodeCount()).toBe(2);
+      expect(h.hasEdge('R', ['T', a], ['T', b])).toBe(true);
+      expect(h.toIson()).toBe(g.toIson());
+    });
+
+    it.each(NOT_TWINS)('bytes for %j and %j do not depend on order', (a, b) => {
+      expect(build([a, b], false).toIson()).toBe(build([b, a], false).toIson());
+    });
+
+    it.each(TWINS)('still refuses the real twins %j and %j in either order', (a, b) => {
+      for (const [first, second] of [[a, b], [b, a]]) {
+        const g = new ISONGraph();
+        g.addNode('T', first);
+        expect(() => g.addNode('T', second)).toThrow(DuplicateNodeError);
+        expect(g.nodeCount()).toBe(1);
+      }
+    });
+
+    it('every permutation yields the same bytes', () => {
+      const ids = ['01', 1, '-0', 0, '007', 7];
+      const permute = (xs) =>
+        xs.length <= 1 ? [xs] : xs.flatMap((x, i) =>
+          permute([...xs.slice(0, i), ...xs.slice(i + 1)]).map((r) => [x, ...r]));
+      const outputs = new Set(permute(ids).map((order) => build(order, false).toIson()));
+      expect(outputs.size).toBe(1);
+    });
+
+    it('a padded reference does not reach the integer node', () => {
+      const doc = 'nodes.T\nid\n1\n2\nedges.R\nsource target\n:T:01 :T:2';
+      expect(() => ISONGraph.fromIson(doc)).toThrow(GraphError);
+    });
+
+    it('a negative-zero reference is a string reference', () => {
+      const doc = 'nodes.T\nid\n0\n1\nedges.R\nsource target\n:T:-0 :T:1';
+      expect(() => ISONGraph.fromIson(doc)).toThrow(GraphError);
+    });
+
+    it('a padded reference reaches the padded node when present', () => {
+      const doc = 'nodes.T\nid\n"01"\n1\nedges.R\nsource target\n:T:01 :T:1';
+      const g = ISONGraph.fromIson(doc);
+      expect(g.hasEdge('R', ['T', '01'], ['T', 1])).toBe(true);
+    });
+
+    it('removing one non-twin keeps the other, and reinsertion works', () => {
+      const g = build(['01', 1], false);
+      g.removeNode('T', '01');
+      expect(g.hasNode('T', 1)).toBe(true);
+      g.addNode('T', '01');
+      expect(g.nodeCount()).toBe(2);
+    });
+  });
+});
