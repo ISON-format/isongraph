@@ -311,6 +311,20 @@ function splitIsonlSections(line: string): string[] {
  * - All paths finding (DFS)
  * - ISON/ISONL persistence
  */
+/**
+ * The canonical decimal spelling of an integer: what `String(n)` writes for a
+ * whole number. `01`, `007`, `-0` and `00` are integer-shaped but are not the
+ * spelling of any integer, so they name strings, not integers. Only canonical
+ * spellings can be twins of an integer id (RFC 0001 section 5.3); deciding
+ * twins by `parseInt(text)` made admission depend on insertion order and made
+ * `:T:01` resolve to node 1.
+ */
+const CANONICAL_INT_TEXT = /^(?:0|-?[1-9][0-9]*)$/;
+
+function isCanonicalIntText(text: string): boolean {
+  return CANONICAL_INT_TEXT.test(text);
+}
+
 export class ISONGraph {
   /** Graph name */
   public name: string;
@@ -426,7 +440,10 @@ export class ISONGraph {
     // cannot: both write as ':p:1'. Two nodes differing only by id type are
     // indistinguishable on the wire, so refuse the second.
     let twin: string | number = nodeId;
-    if (typeof nodeId === 'string' && /^-?\d+$/.test(nodeId)) {
+    // Only a canonical spelling is a twin: "01" and 1 write as ':p:01' and
+    // ':p:1', which a reference does tell apart, so they are two nodes in
+    // either insertion order.
+    if (typeof nodeId === 'string' && isCanonicalIntText(nodeId)) {
       twin = parseInt(nodeId, 10);
     } else if (typeof nodeId === 'number' && Number.isInteger(nodeId)) {
       twin = String(nodeId);
@@ -1372,7 +1389,9 @@ export class ISONGraph {
    */
   private static _resolveRef(graph: ISONGraph, ref: Reference): NodeRef {
     if (graph.hasNode(ref.type as string, ref.id)) return [ref.type as string, ref.id];
-    if (/^-?\d+$/.test(ref.id)) {
+    // Only a canonical integer spelling names an integer: ':T:01' names the
+    // string "01" and must not reach node 1.
+    if (isCanonicalIntText(ref.id)) {
       const n = parseInt(ref.id, 10);
       if (graph.hasNode(ref.type as string, n)) return [ref.type as string, n];
       return [ref.type as string, n];
@@ -1508,7 +1527,7 @@ export class ISONGraph {
 
     // A pattern id is unquoted like a reference, so a signed run of digits
     // spells an integer id and anything else a string.
-    const patternId = (s: string): number | string => /^-?\d+$/.test(s) ? parseInt(s, 10) : s;
+    const patternId = (s: string): number | string => isCanonicalIntText(s) ? parseInt(s, 10) : s;
 
     // Match: :type:id -[:REL*N]-> *
     const hopMatch = pattern.match(/:(\w+):(-?\w+)\s*-\[:(\w+)\*(\d+)\]->\s*\*/);
