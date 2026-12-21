@@ -297,7 +297,7 @@ pub enum GraphError {
     /// earlier one; older versions wrote such files when a property shared
     /// the name of a structural column. The original value is not in the
     /// file, so it cannot be repaired here.
-    #[error("Duplicate column {1:?} in block {0:?}")]
+    #[error("Block {0:?} declares column {1:?} more than once; a row cannot carry two values for one column.")]
     DuplicateColumn(String, String),
 
     #[error("I/O error: {0}")]
@@ -305,6 +305,11 @@ pub enum GraphError {
 }
 
 pub type Result<T> = std::result::Result<T, GraphError>;
+
+/// Columns a node row owns; a node property may not share their names.
+const NODE_STRUCTURAL: &[&str] = &["id"];
+/// Columns an edge row owns; an edge property may not share their names.
+const EDGE_STRUCTURAL: &[&str] = &["source", "target"];
 
 /// Written into `meta.graph` by the Python `MultiGraph`. This port has no
 /// multigraph, so loading such a document would silently drop its parallel
@@ -531,6 +536,27 @@ impl ISONGraph {
         Ok(())
     }
 
+    /// Reject a property that shares a name with a structural column of the
+    /// row it belongs to. Rows are keyed by column name, so such a property
+    /// would overwrite the node's `id` (or an edge's `source`/`target`) in
+    /// the written file and change the graph on reload.
+    fn check_structural_names<'a>(
+        kind: &str,
+        names: impl Iterator<Item = &'a str>,
+        reserved: &[&str],
+    ) -> Result<()> {
+        for name in names {
+            if reserved.contains(&name) {
+                return Err(GraphError::InvalidIdentifier(format!(
+                    "{} name {:?} is a structural column of this row, so a property \
+                     of that name would overwrite it on reload (reserved: {:?})",
+                    kind, name, reserved
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// Reject property values that change type on a round trip; see
     /// [`GraphError::InvalidPropertyValue`].
     fn check_property_values<'a>(
@@ -560,6 +586,11 @@ impl ISONGraph {
         Self::check_identifier("Node type", node_type)?;
         Self::check_identifier("Node id", node_id)?;
         Self::check_property_names("Node property", properties.iter().map(|(k, _)| *k))?;
+        Self::check_structural_names(
+            "Node property",
+            properties.iter().map(|(k, _)| *k),
+            NODE_STRUCTURAL,
+        )?;
         Self::check_property_values("Node property", properties.iter().map(|(k, v)| (*k, v)))?;
 
         let type_nodes = self.nodes.entry(node_type.to_string()).or_default();
@@ -635,6 +666,11 @@ impl ISONGraph {
         properties: Vec<(&str, Value)>,
     ) -> Result<()> {
         Self::check_property_names("Node property", properties.iter().map(|(k, _)| *k))?;
+        Self::check_structural_names(
+            "Node property",
+            properties.iter().map(|(k, _)| *k),
+            NODE_STRUCTURAL,
+        )?;
         Self::check_property_values("Node property", properties.iter().map(|(k, v)| (*k, v)))?;
         let node = self
             .nodes
@@ -690,6 +726,11 @@ impl ISONGraph {
     ) -> Result<()> {
         Self::check_identifier("Relationship type", rel_type)?;
         Self::check_property_names("Edge property", properties.iter().map(|(k, _)| *k))?;
+        Self::check_structural_names(
+            "Edge property",
+            properties.iter().map(|(k, _)| *k),
+            EDGE_STRUCTURAL,
+        )?;
         Self::check_property_values("Edge property", properties.iter().map(|(k, v)| (*k, v)))?;
 
         // Validate nodes exist
@@ -1431,7 +1472,19 @@ impl ISONGraph {
         let mut directed = true;
         for block in &doc.blocks {
             match block.kind.as_str() {
-                "nodes" | "edges" => {}
+                "nodes" | "edges" => {
+                    // Rows are read by column name, so a repeated column
+                    // keeps only its last value. Refuse instead of guessing.
+                    let mut seen: HashSet<&str> = HashSet::new();
+                    for field in &block.fields {
+                        if !seen.insert(field.as_str()) {
+                            return Err(GraphError::DuplicateColumn(
+                                block.name.clone(),
+                                field.clone(),
+                            ));
+                        }
+                    }
+                }
                 "meta" if block.name == "graph" => {
                     for row in &block.rows {
                         if let Some(IsonValue::String(format)) = row.get("format") {
