@@ -140,8 +140,10 @@ The semantic corpus vector `ids/leading-zero-not-twin` is `pass:canonicalized`
 in Python, TypeScript and JavaScript (it was `reject:DuplicateNodeError`),
 with a `.canonical.ison` file because the canonical writer lists `"007"`
 before `7`, and its finding is closed. Rust, C# and C++ are not changed by
-this release and have no runner for that vector yet; whether they share the
-structural-column collision has not been checked.
+this release and have no runner for that vector yet. They do share the
+structural-column collision: a node property `id` or an edge property
+`source`/`target` is accepted and overwrites the saved value, and a file with a
+duplicate column loads with the later value. That is fixed separately.
 
 ### Migrating
 
