@@ -239,6 +239,22 @@ public:
         : GraphError("Edge already exists: " + key), edgeKey(key) {}
 };
 
+/**
+ * A `nodes` or `edges` block names the same column twice (`id id`). Rows are
+ * read by column name, so the later value silently replaces the earlier one;
+ * older versions wrote such files when a property shared the name of a
+ * structural column. The original value is not in the file, so it cannot be
+ * repaired here.
+ */
+class DuplicateColumnError : public GraphError {
+public:
+    std::string block;
+    std::string column;
+    DuplicateColumnError(const std::string& blk, const std::string& col)
+        : GraphError("Duplicate column '" + col + "' in block '" + blk + "'"),
+          block(blk), column(col) {}
+};
+
 // =============================================================================
 // ISONGraph - Main Graph Class
 // =============================================================================

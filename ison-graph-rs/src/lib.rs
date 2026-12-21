@@ -292,6 +292,14 @@ pub enum GraphError {
     #[error("{0}")]
     InvalidPropertyValue(String),
 
+    /// A `nodes` or `edges` block names the same column twice (`id id`).
+    /// Rows are read by column name, so the later value silently replaces the
+    /// earlier one; older versions wrote such files when a property shared
+    /// the name of a structural column. The original value is not in the
+    /// file, so it cannot be repaired here.
+    #[error("Duplicate column {1:?} in block {0:?}")]
+    DuplicateColumn(String, String),
+
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -2950,5 +2958,125 @@ nodes.project|id budget name tag|p1 1250 Alpha "a\|b""#;
         assert_eq!(g.edge_count(), 0);
         // Finite floats are untouched.
         g.add_edge("R", ("p", "1"), ("p", "2"), props![("w", 1.5f64)]).unwrap();
+    }
+
+    // ---- Structural columns (C01) -------------------------------------------
+    //
+    // A property named like a structural column used to overwrite the node's
+    // id (or an edge's source/target) in the written file: the document row is
+    // a map keyed by column name, while the header still listed both columns.
+    // Node `a` with property `id = "b"` was written `id id` / `b b` and came
+    // back as node `b`.
+
+    #[test]
+    fn test_node_property_named_id_is_refused() {
+        let mut g = ISONGraph::new("t");
+        assert!(matches!(
+            g.add_node("T", "a", props![("id", "b")]),
+            Err(GraphError::InvalidIdentifier(_))
+        ));
+        // Nothing was added, so there is nothing to corrupt.
+        assert_eq!(g.node_count(), 0);
+    }
+
+    #[test]
+    fn test_update_node_with_id_is_refused_and_changes_nothing() {
+        let mut g = ISONGraph::new("t");
+        g.add_node("T", "a", props![("name", "x")]).unwrap();
+        assert!(matches!(
+            g.update_node("T", "a", props![("name", "y"), ("id", "z")]),
+            Err(GraphError::InvalidIdentifier(_))
+        ));
+        // The valid half of the call must not have been applied.
+        let node = g.get_node("T", "a").unwrap();
+        assert_eq!(crate::value_to_text(node.properties.get("name").unwrap()), "x");
+        assert!(!node.properties.contains_key("id"));
+    }
+
+    #[test]
+    fn test_edge_properties_named_source_or_target_are_refused() {
+        let mut g = ISONGraph::new("t");
+        g.add_node("T", "a", props![]).unwrap();
+        g.add_node("T", "b", props![]).unwrap();
+        for name in ["source", "target"] {
+            assert!(
+                matches!(
+                    g.add_edge("KNOWS", ("T", "a"), ("T", "b"), props![(name, "c")]),
+                    Err(GraphError::InvalidIdentifier(_))
+                ),
+                "edge property {name:?} must be refused"
+            );
+        }
+        assert_eq!(g.edge_count(), 0);
+    }
+
+    #[test]
+    fn test_structural_names_are_only_reserved_where_they_are_columns() {
+        // `source`/`target` are ordinary node properties and `id` is an
+        // ordinary edge property: they are not columns of that block kind.
+        let mut g = ISONGraph::new("t");
+        g.add_node("T", "a", props![("source", "s"), ("target", "t")]).unwrap();
+        g.add_node("T", "b", props![]).unwrap();
+        g.add_edge("KNOWS", ("T", "a"), ("T", "b"), props![("id", "e1"), ("key", "k")])
+            .unwrap();
+        let text = g.to_ison();
+        let back = ISONGraph::from_ison(&text, Some("t")).unwrap();
+        assert_eq!(back.to_ison(), text);
+        let node = back.get_node("T", "a").unwrap();
+        assert_eq!(crate::value_to_text(node.properties.get("source").unwrap()), "s");
+        let edge = back.edges_of_type("KNOWS").next().unwrap();
+        assert_eq!(crate::value_to_text(edge.properties.get("id").unwrap()), "e1");
+    }
+
+    #[test]
+    fn test_duplicate_column_in_a_file_is_refused() {
+        // What the old writer produced for the case above. The library cannot
+        // repair it - the original id is not in the file - so it must say so
+        // instead of loading node `b`.
+        let err = ISONGraph::from_ison("nodes.T\nid id\na b\n", Some("t")).unwrap_err();
+        assert!(
+            matches!(&err, GraphError::DuplicateColumn(block, column)
+                if block == "T" && column == "id"),
+            "got {err:?}"
+        );
+
+        let doc = "nodes.T\nid\na\nb\n\nedges.KNOWS\nsource source target\n:T:a :T:a :T:b\n";
+        let err = ISONGraph::from_ison(doc, Some("t")).unwrap_err();
+        assert!(
+            matches!(&err, GraphError::DuplicateColumn(block, column)
+                if block == "KNOWS" && column == "source"),
+            "got {err:?}"
+        );
+
+        // Any duplicated column is ambiguous, not just the structural ones.
+        let err = ISONGraph::from_ison("nodes.T\nid name name\na x y\n", Some("t")).unwrap_err();
+        assert!(matches!(&err, GraphError::DuplicateColumn(_, column) if column == "name"));
+    }
+
+    #[test]
+    fn test_duplicate_column_in_isonl_is_refused() {
+        let err = ISONGraph::from_isonl("nodes.T|id id|a b\n", Some("t")).unwrap_err();
+        assert!(
+            matches!(&err, GraphError::DuplicateColumn(block, column)
+                if block == "T" && column == "id"),
+            "got {err:?}"
+        );
+    }
+
+    #[test]
+    fn test_a_valid_graph_is_unaffected_by_the_column_checks() {
+        let mut g = ISONGraph::new("t");
+        g.add_node("T", "a", props![("name", "x")]).unwrap();
+        g.add_node("T", "b", props![("name", "y")]).unwrap();
+        g.add_edge("KNOWS", ("T", "a"), ("T", "b"), props![("w", 1)]).unwrap();
+        for text in [g.to_ison(), g.to_isonl()] {
+            let back = if text.contains('|') {
+                ISONGraph::from_isonl(&text, Some("t")).unwrap()
+            } else {
+                ISONGraph::from_ison(&text, Some("t")).unwrap()
+            };
+            assert_eq!(back.node_count(), 2);
+            assert_eq!(back.edge_count(), 1);
+        }
     }
 }

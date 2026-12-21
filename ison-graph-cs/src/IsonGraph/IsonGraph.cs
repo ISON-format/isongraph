@@ -224,6 +224,26 @@ public sealed class DuplicateEdgeError : GraphError
     }
 }
 
+/// <summary>
+/// A <c>nodes</c> or <c>edges</c> block names the same column twice
+/// (<c>id id</c>). Rows are read by column name, so the later value silently
+/// replaces the earlier one; older versions wrote such files when a property
+/// shared the name of a structural column. The original value is not in the
+/// file, so it cannot be repaired here.
+/// </summary>
+public sealed class DuplicateColumnError : GraphError
+{
+    public string Block { get; }
+    public string Column { get; }
+
+    public DuplicateColumnError(string block, string column)
+        : base($"Duplicate column '{column}' in block '{block}'")
+    {
+        Block = block;
+        Column = column;
+    }
+}
+
 // =============================================================================
 // ISONGraph - Main Graph Class
 // =============================================================================
