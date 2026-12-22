@@ -9,7 +9,7 @@ ids/int-negative ids/int-negative.ison identifiable null true 2 2 graph null ids
 ids/string-numeric ids/string-numeric.ison identifiable null true 2 1 graph null ids/string-numeric.normal pending-G-ID-freeze pass pass pass todo todo todo
 ids/string-negative ids/string-negative.ison identifiable null true 2 1 graph null ids/string-negative.normal pending-G-ID-freeze pass pass pass todo todo todo
 ids/string-leading-zero ids/string-leading-zero.ison identifiable null true 2 1 graph null ids/string-leading-zero.normal pending-G-ID-freeze pass pass pass todo todo todo
-ids/leading-zero-not-twin ids/leading-zero-not-twin.ison identifiable null true 0 0 graph null ids/leading-zero-not-twin.normal pending-G-ID-freeze "reject:DuplicateNodeError" "reject:DuplicateNodeError" "reject:DuplicateNodeError" todo todo todo
+ids/leading-zero-not-twin ids/leading-zero-not-twin.ison identifiable null true 2 0 graph ids/leading-zero-not-twin.canonical.ison ids/leading-zero-not-twin.normal pending-G-ID-freeze "pass:canonicalized" "pass:canonicalized" "pass:canonicalized" todo todo todo
 ids/plus-sign-text ids/plus-sign-text.ison identifiable null true 2 1 graph ids/plus-sign-text.canonical.ison ids/plus-sign-text.normal pending-G-ID-freeze "pass:canonicalized" pass "pass:canonicalized" todo todo todo
 ids/int64-extremes ids/int64-extremes.ison identifiable null true 2 1 graph null ids/int64-extremes.normal pending-G-ID-freeze pass "pass:lossy" "pass:lossy" todo todo todo
 ids/twin-int-string ids/twin-int-string.ison out_of_domain AMBIGUOUS_NODE_REFERENCE true 0 0 graph null null none "reject:DuplicateNodeError" "reject:DuplicateNodeError" "reject:DuplicateNodeError" todo todo todo
