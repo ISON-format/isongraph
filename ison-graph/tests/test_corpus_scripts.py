@@ -111,8 +111,16 @@ def test_receipt_for_ts_is_lossy_known():
     assert r["defect"] == 0 and r["lossy"] >= 1
 
 
-def test_receipt_for_rust_is_partial():
+def test_receipt_for_rust_is_known_defect():
+    # Rust has a runner. Its ids are strings, so integer ids come back quoted
+    # (RFC 0001); the corpus records that as 'defect', never as a pass.
     r = receipt_mod.build_receipt(ROOT, "rust")
+    assert r["posture"] == "KNOWN_DEFECT"
+    assert r["todo"] == 0 and r["defect"] >= 1
+
+
+def test_receipt_for_cs_is_partial():
+    r = receipt_mod.build_receipt(ROOT, "cs")
     assert r["posture"] == "PARTIAL" and r["todo"] == r["total"]
 
 

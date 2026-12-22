@@ -1444,7 +1444,7 @@ impl ISONGraph {
                             Some(IsonValue::Bool(b)) => directed = *b,
                             Some(other) => {
                                 return Err(GraphError::ParseError(format!(
-                                    "meta.graph.directed must be the bare token true or                                      false, got {:?}",
+                                    "meta.graph.directed must be the bare token true or false, got {:?}",
                                     other
                                 )));
                             }
