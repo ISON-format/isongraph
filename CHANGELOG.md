@@ -10,7 +10,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- **Core Conformance Corpus** (`vectors/`): 32 executable ISON/ISONL
+- **Core Conformance Corpus** (`vectors/`): 37 executable ISON/ISONL
   documents with a per-port expectation each, run by the Python, TypeScript
   and JavaScript suites on every push. One golden fixture used to be the only
   thing saying the ports agree; the corpus says it per document, and records
@@ -32,6 +32,14 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   for the same reason as Rust, plus an integer beyond int64 kept as an exact
   string. Unlike Rust, C# loads the `nan`/`inf` document and writes it quoted
   as the spec says; like Rust it refuses an unknown block kind.
+- **Duplicate-column vectors** (`structure/duplicate-column-node-id`,
+  `-edge-source`, `-property`, and `serialization/duplicate-column-isonl`):
+  a block that declares one column twice (`id id`, `source source`, `w w`)
+  is out of domain, with the corpus-level reason `DUPLICATE_COLUMN`. Python,
+  TypeScript, JavaScript, Rust and C# refuse it (`DuplicateColumnError`;
+  Rust `GraphError::DuplicateColumn`), as the structural-column fix requires;
+  C++ stays `todo` until it has a runner. Before that fix these documents
+  loaded silently with the later value winning. The corpus digest changes.
 - `scripts/corpus_digest.py` and `scripts/corpus_receipt.py`, which produce
   what ISONGraphExt pins: the corpus digest and a per-port Core Conformance
   Receipt with a derived posture.
