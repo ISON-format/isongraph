@@ -88,6 +88,12 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `structure/directed-non-boolean` for it. A `meta.graph` block with several
   `directed` rows still resolves differently (first row in Python, TS and JS,
   last row in Rust, C# and C++); the writers never emit more than one.
+- **Python `MultiGraph` validates `meta.graph.directed` too.** The #5 fix
+  covered `ISONGraph`, but `MultiGraph` has its own loader, which still did
+  `bool(row["directed"])`: a quoted `"false"` loaded an undirected multigraph
+  as directed, and the last `directed` row won. `MultiGraph.from_ison` /
+  `from_isonl` now use the same check as `ISONGraph`: anything but the bare
+  tokens raises `ValueError`, and the first row wins.
 - **Python `compute_layout` orders node ids as TypeScript/JavaScript do**
   (#6). Python sorted by code point, the JS ports by UTF-16 code unit, so an
   id such as U+FF5E and an astral id such as U+1F600 were processed in
