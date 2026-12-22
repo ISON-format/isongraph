@@ -119,8 +119,15 @@ def test_receipt_for_rust_is_known_defect():
     assert r["todo"] == 0 and r["defect"] >= 1
 
 
-def test_receipt_for_cs_is_partial():
+def test_receipt_for_cs_is_known_defect():
+    # Same cause as Rust: ids are strings (RFC 0001).
     r = receipt_mod.build_receipt(ROOT, "cs")
+    assert r["posture"] == "KNOWN_DEFECT"
+    assert r["todo"] == 0 and r["defect"] >= 1
+
+
+def test_receipt_for_cpp_is_partial():
+    r = receipt_mod.build_receipt(ROOT, "cpp")
     assert r["posture"] == "PARTIAL" and r["todo"] == r["total"]
 
 

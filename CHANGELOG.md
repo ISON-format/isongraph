@@ -19,14 +19,19 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ids or values beyond 2^53 come back rounded in TS/JS unless the value
   happens to be exactly representable in binary64. (The corpus first
   recorded TS/JS accepting a MultiGraph document that every other port
-  refuses; that is fixed under *Fixed* below.) C# and C++ columns are
-  `todo` until each gets a runner - admission is all-or-nothing per port.
+  refuses; that is fixed under *Fixed* below.) The C++ column is `todo`
+  until it gets a runner - admission is all-or-nothing per port.
 - **Rust corpus runner** (`ison-graph-rs/tests/vectors.rs`, run by
   `cargo test`): the Rust column is filled from observed behaviour. The
   receipt posture is `KNOWN_DEFECT`, not `FULL`: Rust ids are strings, so
   every integer id is written back quoted (24 `defect` cells, RFC 0001), and
   the runner also surfaced a refused `nan`/`inf` document and a refused
   unknown block kind, each a Findings row in `vectors/README.md`.
+- **C# corpus runner** (`ison-graph-cs/tests/IsonGraph.Tests/VectorsTests.cs`,
+  run by `dotnet test`): 2 pass, 6 reject, 25 defect, posture `KNOWN_DEFECT`
+  for the same reason as Rust, plus an integer beyond int64 kept as an exact
+  string. Unlike Rust, C# loads the `nan`/`inf` document and writes it quoted
+  as the spec says; like Rust it refuses an unknown block kind.
 - `scripts/corpus_digest.py` and `scripts/corpus_receipt.py`, which produce
   what ISONGraphExt pins: the corpus digest and a per-port Core Conformance
   Receipt with a derived posture.
