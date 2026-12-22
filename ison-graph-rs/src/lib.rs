@@ -292,11 +292,24 @@ pub enum GraphError {
     #[error("{0}")]
     InvalidPropertyValue(String),
 
+    /// A `nodes` or `edges` block names the same column twice (`id id`).
+    /// Rows are read by column name, so the later value silently replaces the
+    /// earlier one; older versions wrote such files when a property shared
+    /// the name of a structural column. The original value is not in the
+    /// file, so it cannot be repaired here.
+    #[error("Block {0:?} declares column {1:?} more than once; a row cannot carry two values for one column.")]
+    DuplicateColumn(String, String),
+
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }
 
 pub type Result<T> = std::result::Result<T, GraphError>;
+
+/// Columns a node row owns; a node property may not share their names.
+const NODE_STRUCTURAL: &[&str] = &["id"];
+/// Columns an edge row owns; an edge property may not share their names.
+const EDGE_STRUCTURAL: &[&str] = &["source", "target"];
 
 /// Written into `meta.graph` by the Python `MultiGraph`. This port has no
 /// multigraph, so loading such a document would silently drop its parallel
@@ -523,6 +536,27 @@ impl ISONGraph {
         Ok(())
     }
 
+    /// Reject a property that shares a name with a structural column of the
+    /// row it belongs to. Rows are keyed by column name, so such a property
+    /// would overwrite the node's `id` (or an edge's `source`/`target`) in
+    /// the written file and change the graph on reload.
+    fn check_structural_names<'a>(
+        kind: &str,
+        names: impl Iterator<Item = &'a str>,
+        reserved: &[&str],
+    ) -> Result<()> {
+        for name in names {
+            if reserved.contains(&name) {
+                return Err(GraphError::InvalidIdentifier(format!(
+                    "{} name {:?} is a structural column of this row, so a property \
+                     of that name would overwrite it on reload (reserved: {:?})",
+                    kind, name, reserved
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// Reject property values that change type on a round trip; see
     /// [`GraphError::InvalidPropertyValue`].
     fn check_property_values<'a>(
@@ -552,6 +586,11 @@ impl ISONGraph {
         Self::check_identifier("Node type", node_type)?;
         Self::check_identifier("Node id", node_id)?;
         Self::check_property_names("Node property", properties.iter().map(|(k, _)| *k))?;
+        Self::check_structural_names(
+            "Node property",
+            properties.iter().map(|(k, _)| *k),
+            NODE_STRUCTURAL,
+        )?;
         Self::check_property_values("Node property", properties.iter().map(|(k, v)| (*k, v)))?;
 
         let type_nodes = self.nodes.entry(node_type.to_string()).or_default();
@@ -627,6 +666,11 @@ impl ISONGraph {
         properties: Vec<(&str, Value)>,
     ) -> Result<()> {
         Self::check_property_names("Node property", properties.iter().map(|(k, _)| *k))?;
+        Self::check_structural_names(
+            "Node property",
+            properties.iter().map(|(k, _)| *k),
+            NODE_STRUCTURAL,
+        )?;
         Self::check_property_values("Node property", properties.iter().map(|(k, v)| (*k, v)))?;
         let node = self
             .nodes
@@ -682,6 +726,11 @@ impl ISONGraph {
     ) -> Result<()> {
         Self::check_identifier("Relationship type", rel_type)?;
         Self::check_property_names("Edge property", properties.iter().map(|(k, _)| *k))?;
+        Self::check_structural_names(
+            "Edge property",
+            properties.iter().map(|(k, _)| *k),
+            EDGE_STRUCTURAL,
+        )?;
         Self::check_property_values("Edge property", properties.iter().map(|(k, v)| (*k, v)))?;
 
         // Validate nodes exist
@@ -1423,7 +1472,19 @@ impl ISONGraph {
         let mut directed = true;
         for block in &doc.blocks {
             match block.kind.as_str() {
-                "nodes" | "edges" => {}
+                "nodes" | "edges" => {
+                    // Rows are read by column name, so a repeated column
+                    // keeps only its last value. Refuse instead of guessing.
+                    let mut seen: HashSet<&str> = HashSet::new();
+                    for field in &block.fields {
+                        if !seen.insert(field.as_str()) {
+                            return Err(GraphError::DuplicateColumn(
+                                block.name.clone(),
+                                field.clone(),
+                            ));
+                        }
+                    }
+                }
                 "meta" if block.name == "graph" => {
                     for row in &block.rows {
                         if let Some(IsonValue::String(format)) = row.get("format") {
@@ -2950,5 +3011,125 @@ nodes.project|id budget name tag|p1 1250 Alpha "a\|b""#;
         assert_eq!(g.edge_count(), 0);
         // Finite floats are untouched.
         g.add_edge("R", ("p", "1"), ("p", "2"), props![("w", 1.5f64)]).unwrap();
+    }
+
+    // ---- Structural columns (C01) -------------------------------------------
+    //
+    // A property named like a structural column used to overwrite the node's
+    // id (or an edge's source/target) in the written file: the document row is
+    // a map keyed by column name, while the header still listed both columns.
+    // Node `a` with property `id = "b"` was written `id id` / `b b` and came
+    // back as node `b`.
+
+    #[test]
+    fn test_node_property_named_id_is_refused() {
+        let mut g = ISONGraph::new("t");
+        assert!(matches!(
+            g.add_node("T", "a", props![("id", "b")]),
+            Err(GraphError::InvalidIdentifier(_))
+        ));
+        // Nothing was added, so there is nothing to corrupt.
+        assert_eq!(g.node_count(), 0);
+    }
+
+    #[test]
+    fn test_update_node_with_id_is_refused_and_changes_nothing() {
+        let mut g = ISONGraph::new("t");
+        g.add_node("T", "a", props![("name", "x")]).unwrap();
+        assert!(matches!(
+            g.update_node("T", "a", props![("name", "y"), ("id", "z")]),
+            Err(GraphError::InvalidIdentifier(_))
+        ));
+        // The valid half of the call must not have been applied.
+        let node = g.get_node("T", "a").unwrap();
+        assert_eq!(crate::value_to_text(node.properties.get("name").unwrap()), "x");
+        assert!(!node.properties.contains_key("id"));
+    }
+
+    #[test]
+    fn test_edge_properties_named_source_or_target_are_refused() {
+        let mut g = ISONGraph::new("t");
+        g.add_node("T", "a", props![]).unwrap();
+        g.add_node("T", "b", props![]).unwrap();
+        for name in ["source", "target"] {
+            assert!(
+                matches!(
+                    g.add_edge("KNOWS", ("T", "a"), ("T", "b"), props![(name, "c")]),
+                    Err(GraphError::InvalidIdentifier(_))
+                ),
+                "edge property {name:?} must be refused"
+            );
+        }
+        assert_eq!(g.edge_count(), 0);
+    }
+
+    #[test]
+    fn test_structural_names_are_only_reserved_where_they_are_columns() {
+        // `source`/`target` are ordinary node properties and `id` is an
+        // ordinary edge property: they are not columns of that block kind.
+        let mut g = ISONGraph::new("t");
+        g.add_node("T", "a", props![("source", "s"), ("target", "t")]).unwrap();
+        g.add_node("T", "b", props![]).unwrap();
+        g.add_edge("KNOWS", ("T", "a"), ("T", "b"), props![("id", "e1"), ("key", "k")])
+            .unwrap();
+        let text = g.to_ison();
+        let back = ISONGraph::from_ison(&text, Some("t")).unwrap();
+        assert_eq!(back.to_ison(), text);
+        let node = back.get_node("T", "a").unwrap();
+        assert_eq!(crate::value_to_text(node.properties.get("source").unwrap()), "s");
+        let edge = back.edges_of_type("KNOWS").next().unwrap();
+        assert_eq!(crate::value_to_text(edge.properties.get("id").unwrap()), "e1");
+    }
+
+    #[test]
+    fn test_duplicate_column_in_a_file_is_refused() {
+        // What the old writer produced for the case above. The library cannot
+        // repair it - the original id is not in the file - so it must say so
+        // instead of loading node `b`.
+        let err = ISONGraph::from_ison("nodes.T\nid id\na b\n", Some("t")).unwrap_err();
+        assert!(
+            matches!(&err, GraphError::DuplicateColumn(block, column)
+                if block == "T" && column == "id"),
+            "got {err:?}"
+        );
+
+        let doc = "nodes.T\nid\na\nb\n\nedges.KNOWS\nsource source target\n:T:a :T:a :T:b\n";
+        let err = ISONGraph::from_ison(doc, Some("t")).unwrap_err();
+        assert!(
+            matches!(&err, GraphError::DuplicateColumn(block, column)
+                if block == "KNOWS" && column == "source"),
+            "got {err:?}"
+        );
+
+        // Any duplicated column is ambiguous, not just the structural ones.
+        let err = ISONGraph::from_ison("nodes.T\nid name name\na x y\n", Some("t")).unwrap_err();
+        assert!(matches!(&err, GraphError::DuplicateColumn(_, column) if column == "name"));
+    }
+
+    #[test]
+    fn test_duplicate_column_in_isonl_is_refused() {
+        let err = ISONGraph::from_isonl("nodes.T|id id|a b\n", Some("t")).unwrap_err();
+        assert!(
+            matches!(&err, GraphError::DuplicateColumn(block, column)
+                if block == "T" && column == "id"),
+            "got {err:?}"
+        );
+    }
+
+    #[test]
+    fn test_a_valid_graph_is_unaffected_by_the_column_checks() {
+        let mut g = ISONGraph::new("t");
+        g.add_node("T", "a", props![("name", "x")]).unwrap();
+        g.add_node("T", "b", props![("name", "y")]).unwrap();
+        g.add_edge("KNOWS", ("T", "a"), ("T", "b"), props![("w", 1)]).unwrap();
+        for text in [g.to_ison(), g.to_isonl()] {
+            let back = if text.contains('|') {
+                ISONGraph::from_isonl(&text, Some("t")).unwrap()
+            } else {
+                ISONGraph::from_ison(&text, Some("t")).unwrap()
+            };
+            assert_eq!(back.node_count(), 2);
+            assert_eq!(back.edge_count(), 1);
+        }
     }
 }

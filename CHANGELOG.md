@@ -55,9 +55,11 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `scripts/corpus_digest.py` leaves `semantic/` out of the Core corpus digest
   and `scripts/corpus_receipt.py` leaves it out of `corpus_commit`, so the six
   Core Conformance Receipts are unchanged by it.
-- **`DuplicateColumnError`** (Python, TypeScript, JavaScript), a `GraphError`
-  raised when a `nodes` or `edges` block declares the same column twice. It
-  carries `block` and `column`. See *Changed - behaviour* below.
+- **`DuplicateColumnError`** (all six ports), a `GraphError` raised when a
+  `nodes` or `edges` block declares the same column twice. It carries `block`
+  and `column`. In Rust it is the variant `GraphError::DuplicateColumn(block,
+  column)`. Adding a variant breaks an exhaustive `match` on `GraphError`.
+  See *Changed - behaviour* below.
 
 ### Fixed
 
@@ -88,11 +90,13 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Python, TypeScript, JavaScript and C# (C# already ordered by code unit; Rust
   and C++ have no layout).
 
-### Changed - behaviour (Python, TypeScript, JavaScript)
+### Changed - behaviour
 
-Two identity bugs, found by an external review of 1.4.1 and reproduced in all
-three ports before being fixed. One makes the libraries stricter, the other
-more permissive; read both.
+Two identity bugs, found by an external review of 1.4.1. One makes the
+libraries stricter, the other more permissive; read both. The first was
+reproduced in all six ports and is fixed in all six. The second was
+reproduced in Python, TypeScript and JavaScript and is fixed there; Rust, C#
+and C++ treat ids as strings and were not affected.
 
 - **A property can no longer overwrite a structural column (stricter).**
   `g.add_node("T", "a", id="b")` was accepted and written as
@@ -116,12 +120,21 @@ more permissive; read both.
   A node may still carry `source` or `target`, an edge may still carry `id`,
   and a simple-graph edge may still carry `key`: none of those is a column in
   that row. The check runs in `add_node`, `update_node` and `add_edge`
-  (`addNode`, `updateNode`, `addEdge`) before any state changes, and raises
-  `InvalidPropertyNameError` with the reason. `node.properties` and
-  `edge.properties` are plain dicts that callers can write to afterwards, so
-  `to_ison` / `to_isonl` re-check them and raise instead of emitting a
-  duplicate column. A document that declares a column twice is refused on
-  load with `DuplicateColumnError`, in ISON and ISONL.
+  (`addNode`, `updateNode`, `addEdge`) before any state changes. Node and
+  edge properties can be written to after creation, so serializing re-checks
+  them and raises instead of emitting a duplicate column (Python, TypeScript,
+  JavaScript, C# and C++; in Rust a graph's properties can only change
+  through `update_node`, which checks). A document that declares a column
+  twice is refused on load, in ISON and ISONL, with `DuplicateColumnError`.
+
+  The error a refused call raises follows each port's existing convention:
+
+  | Port | Refused property name | Duplicate column on load |
+  |---|---|---|
+  | Python, TypeScript, JavaScript | `InvalidPropertyNameError` | `DuplicateColumnError` |
+  | Rust | `GraphError::InvalidIdentifier` | `GraphError::DuplicateColumn` |
+  | C# | `ArgumentException` | `DuplicateColumnError` |
+  | C++ | `std::invalid_argument` | `DuplicateColumnError` |
 
 - **`"01"` and `1` are different ids, in either insertion order
   (more permissive).** Twins were decided by `int(text)`, so `"01"` counted
@@ -146,22 +159,23 @@ more permissive; read both.
   `person:01` addressed node `1` and `person:1_0` addressed node `10`. Those
   tokens now name the string ids they spell. TypeScript and JavaScript
   already compared `String(parseInt(x)) === x` here and are unchanged.
+  (These last two items apply to Python, TypeScript and JavaScript only.)
 
 The semantic corpus vector `ids/leading-zero-not-twin` is `pass:canonicalized`
 in Python, TypeScript and JavaScript (it was `reject:DuplicateNodeError`),
 with a `.canonical.ison` file because the canonical writer lists `"007"`
 before `7`, and its finding is closed. Rust, C# and C++ are not changed by
-this release and have no runner for that vector yet. They do share the
-structural-column collision: a node property `id` or an edge property
-`source`/`target` is accepted and overwrites the saved value, and a file with a
-duplicate column loads with the later value. That is fixed separately.
+this release for that vector and have no runner for it yet. Their
+structural-column collision, which was the same as the others', is fixed as
+described above.
 
 ### Migrating
 
 - **Search your data for the first bug before upgrading.** A graph built with
   a property named `id` (or `source` / `target` on an edge) has been writing
-  a second column for as long as it existed. Those files now raise
-  `DuplicateColumnError` on load, which is the quickest way to find them:
+  a second column for as long as it existed, in every port. Those files now
+  raise `DuplicateColumnError` on load (`GraphError::DuplicateColumn` in
+  Rust), which is the quickest way to find them. In Python:
 
   ```python
   from pathlib import Path

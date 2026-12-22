@@ -239,6 +239,22 @@ public:
         : GraphError("Edge already exists: " + key), edgeKey(key) {}
 };
 
+/**
+ * A `nodes` or `edges` block names the same column twice (`id id`). Rows are
+ * read by column name, so the later value silently replaces the earlier one;
+ * older versions wrote such files when a property shared the name of a
+ * structural column. The original value is not in the file, so it cannot be
+ * repaired here.
+ */
+class DuplicateColumnError : public GraphError {
+public:
+    std::string block;
+    std::string column;
+    DuplicateColumnError(const std::string& blk, const std::string& col)
+        : GraphError("Duplicate column '" + col + "' in block '" + blk + "'"),
+          block(blk), column(col) {}
+};
+
 // =============================================================================
 // ISONGraph - Main Graph Class
 // =============================================================================
@@ -296,6 +312,7 @@ public:
         checkIdentifier("Node type", nodeType);
         checkIdentifier("Node id", nodeId);
         checkPropertyNames("Node property", properties);
+        checkStructuralNames("Node property", properties, nodeStructural());
         checkPropertyValues("Node property", properties);
         auto& typeNodes = nodes_[nodeType];
         if (typeNodes.find(nodeId) != typeNodes.end()) {
@@ -394,6 +411,7 @@ public:
     void updateNode(const std::string& nodeType, const std::string& nodeId,
                     const Properties& properties) {
         checkPropertyNames("Node property", properties);
+        checkStructuralNames("Node property", properties, nodeStructural());
         checkPropertyValues("Node property", properties);
         Node& node = getNode(nodeType, nodeId);
         for (const auto& [k, v] : properties) {
@@ -462,6 +480,7 @@ public:
                  const Properties& properties = {}) {
         checkIdentifier("Relationship type", relType);
         checkPropertyNames("Edge property", properties);
+        checkStructuralNames("Edge property", properties, edgeStructural());
         checkPropertyValues("Edge property", properties);
 
         if (!hasNode(source)) {
@@ -957,6 +976,9 @@ public:
                     propKeys.insert(pit->first);
                 }
             }
+            // getNode() hands out a mutable Node, so the check at addNode
+            // cannot be the only one.
+            checkStructuralNames("Node property", propKeys, nodeStructural());
 
             ison::Block block("nodes", nodeType);
             block.fields.push_back("id");
@@ -994,6 +1016,7 @@ public:
                     propKeys.insert(pit->first);
                 }
             }
+            checkStructuralNames("Edge property", propKeys, edgeStructural());
 
             ison::Block block("edges", relType);
             block.fields.push_back("source");
@@ -1059,6 +1082,48 @@ private:
                 "or contain whitespace, ':' or '|'" +
                 (isType ? std::string(", '\"' or '\\'") : std::string()));
         }
+    }
+
+    /** Columns a node row owns; a node property may not share their names. */
+    static const std::vector<std::string>& nodeStructural() {
+        static const std::vector<std::string> names = {"id"};
+        return names;
+    }
+
+    /** Columns an edge row owns; an edge property may not share their names. */
+    static const std::vector<std::string>& edgeStructural() {
+        static const std::vector<std::string> names = {"source", "target"};
+        return names;
+    }
+
+    /**
+     * Reject a property that shares a name with a structural column of the
+     * row it belongs to. Rows are keyed by column name, so such a property
+     * would overwrite the node's `id` (or an edge's `source`/`target`) in the
+     * written file and change the graph on reload.
+     * Accepts a Properties map or any container of names.
+     */
+    template <class Names>
+    static void checkStructuralNames(const std::string& kind, const Names& names,
+                                     const std::vector<std::string>& reserved) {
+        for (const auto& entry : names) {
+            const std::string& name = nameOf(entry);
+            if (std::find(reserved.begin(), reserved.end(), name) != reserved.end()) {
+                std::string list;
+                for (size_t i = 0; i < reserved.size(); ++i) {
+                    list += (i ? ", " : "") + reserved[i];
+                }
+                throw std::invalid_argument(
+                    kind + " name '" + name + "' is a structural column of this row, "
+                    "so a property of that name would overwrite it on reload "
+                    "(reserved: " + list + ")");
+            }
+        }
+    }
+    static const std::string& nameOf(const std::string& name) { return name; }
+    template <class V>
+    static const std::string& nameOf(const std::pair<const std::string, V>& kv) {
+        return kv.first;
     }
 
     /**
@@ -1288,7 +1353,17 @@ public:
         bool directed = true;
         for (size_t b = 0; b < doc.blocks.size(); ++b) {
             const ison::Block& block = doc.blocks[b];
-            if (block.kind == "nodes" || block.kind == "edges") continue;
+            if (block.kind == "nodes" || block.kind == "edges") {
+                // Rows are read by column name, so a repeated column keeps
+                // only its last value. Refuse instead of guessing.
+                std::set<std::string> seen;
+                for (size_t f = 0; f < block.fields.size(); ++f) {
+                    if (!seen.insert(block.fields[f]).second) {
+                        throw DuplicateColumnError(block.name, block.fields[f]);
+                    }
+                }
+                continue;
+            }
             if (block.kind == "meta" && block.name == "graph") {
                 for (size_t r = 0; r < block.rows.size(); ++r) {
                     const ison::Row& row = block.rows[r];

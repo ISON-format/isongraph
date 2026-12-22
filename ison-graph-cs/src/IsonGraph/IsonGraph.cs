@@ -224,6 +224,26 @@ public sealed class DuplicateEdgeError : GraphError
     }
 }
 
+/// <summary>
+/// A <c>nodes</c> or <c>edges</c> block names the same column twice
+/// (<c>id id</c>). Rows are read by column name, so the later value silently
+/// replaces the earlier one; older versions wrote such files when a property
+/// shared the name of a structural column. The original value is not in the
+/// file, so it cannot be repaired here.
+/// </summary>
+public sealed class DuplicateColumnError : GraphError
+{
+    public string Block { get; }
+    public string Column { get; }
+
+    public DuplicateColumnError(string block, string column)
+        : base($"Duplicate column '{column}' in block '{block}'")
+    {
+        Block = block;
+        Column = column;
+    }
+}
+
 // =============================================================================
 // ISONGraph - Main Graph Class
 // =============================================================================
@@ -283,6 +303,32 @@ public sealed partial class ISONGraph
             throw new ArgumentException($"{kind} must not contain ':' or '|': '{value}'");
     }
 
+    /// <summary>Columns a node row owns; a node property may not share their names.</summary>
+    private static readonly string[] NodeStructural = { "id" };
+
+    /// <summary>Columns an edge row owns; an edge property may not share their names.</summary>
+    private static readonly string[] EdgeStructural = { "source", "target" };
+
+    /// <summary>
+    /// Reject a property that shares a name with a structural column of the
+    /// row it belongs to. Rows are keyed by column name, so such a property
+    /// would overwrite the node's <c>id</c> (or an edge's
+    /// <c>source</c>/<c>target</c>) in the written file and change the graph
+    /// on reload.
+    /// </summary>
+    private static void CheckStructuralNames(
+        string kind, IEnumerable<string> names, string[] reserved)
+    {
+        foreach (var name in names)
+        {
+            if (Array.IndexOf(reserved, name) >= 0)
+                throw new ArgumentException(
+                    $"{kind} name '{name}' is a structural column of this row, so a " +
+                    "property of that name would overwrite it on reload " +
+                    $"(reserved: {string.Join(", ", reserved)})");
+        }
+    }
+
     /// <summary>
     /// Reject property values that change type on a round trip. ISON has no
     /// spelling for a non-finite float: NaN and infinity are written bare and
@@ -317,6 +363,7 @@ public sealed partial class ISONGraph
     {
         CheckIdentifier("Node type", nodeType);
         CheckIdentifier("Node id", nodeId);
+        if (properties is not null) CheckStructuralNames("Node property", properties.Keys, NodeStructural);
         CheckPropertyValues("Node property", properties);
 
         if (!_nodesByType.TryGetValue(nodeType, out var typeNodes))
@@ -390,6 +437,7 @@ public sealed partial class ISONGraph
     public Node UpdateNode(string nodeType, string nodeId,
                            IDictionary<string, object?> properties)
     {
+        CheckStructuralNames("Node property", properties.Keys, NodeStructural);
         CheckPropertyValues("Node property", properties);
         var node = GetNode(nodeType, nodeId);
         foreach (var (key, value) in properties)
@@ -446,6 +494,7 @@ public sealed partial class ISONGraph
                         IDictionary<string, object?>? properties = null)
     {
         CheckIdentifier("Relationship type", relType);
+        if (properties is not null) CheckStructuralNames("Edge property", properties.Keys, EdgeStructural);
         CheckPropertyValues("Edge property", properties);
 
         if (!HasNode(source))

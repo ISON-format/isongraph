@@ -1063,6 +1063,125 @@ TEST(non_finite_float_properties_are_refused) {
 // Main
 // =============================================================================
 
+// =============================================================================
+// Structural columns (C01)
+//
+// A property named like a structural column used to overwrite the node's id
+// (or an edge's source/target) in the written file: the document row is keyed
+// by column name, while the header still listed both columns. Node "a" with
+// property id = "b" was written "id id" / "b b" and came back as node "b".
+// =============================================================================
+
+template <class F>
+static bool throwsInvalidArgument(F f, const std::string& mustMention = "") {
+    try { f(); } catch (const std::invalid_argument& e) {
+        return mustMention.empty() ||
+               std::string(e.what()).find(mustMention) != std::string::npos;
+    }
+    return false;
+}
+
+TEST(node_property_named_id_is_refused) {
+    ISONGraph g("t");
+    assert(throwsInvalidArgument([&] { g.addNode("T", "a", {{"id", "b"}}); }, "'id'"));
+    // Nothing was added, so there is nothing to corrupt.
+    assert(g.nodeCount() == 0);
+}
+
+TEST(update_node_with_id_is_refused_and_changes_nothing) {
+    ISONGraph g("t");
+    g.addNode("T", "a", {{"name", "x"}});
+    assert(throwsInvalidArgument([&] { g.updateNode("T", "a", {{"name", "y"}, {"id", "z"}}); }));
+    // The valid half of the call must not have been applied.
+    const Node& n = g.getNode("T", "a");
+    assert(valueToText(n.properties.at("name")) == "x");
+    assert(n.properties.count("id") == 0);
+}
+
+TEST(edge_properties_named_source_or_target_are_refused) {
+    ISONGraph g("t");
+    g.addNode("T", "a");
+    g.addNode("T", "b");
+    for (const char* name : {"source", "target"}) {
+        assert(throwsInvalidArgument([&] {
+            g.addEdge("KNOWS", {"T", "a"}, {"T", "b"}, {{name, "c"}});
+        }, std::string("'") + name + "'"));
+    }
+    assert(g.edgeCount() == 0);
+}
+
+TEST(structural_names_are_only_reserved_where_they_are_columns) {
+    // source/target are ordinary node properties and id is an ordinary edge
+    // property: they are not columns of that block kind.
+    ISONGraph g("t");
+    g.addNode("T", "a", {{"source", "s"}, {"target", "t"}});
+    g.addNode("T", "b");
+    g.addEdge("KNOWS", {"T", "a"}, {"T", "b"}, {{"id", "e1"}, {"key", "k"}});
+    std::string text = g.toIson();
+    ISONGraph back = ISONGraph::fromIson(text, "t");
+    assert(back.toIson() == text);
+    assert(valueToText(back.getNode("T", "a").properties.at("source")) == "s");
+    assert(valueToText(back.getEdges("KNOWS").at(0).properties.at("id")) == "e1");
+}
+
+TEST(properties_changed_behind_the_graphs_back_are_caught_when_writing) {
+    // getNode() hands out a mutable Node, so the check at addNode is not
+    // enough: writing must refuse rather than emit a corrupt file.
+    ISONGraph g("t");
+    g.addNode("T", "a");
+    g.getNode("T", "a").properties["id"] = ison::Value("b");
+    assert(throwsInvalidArgument([&] { g.toIson(); }));
+    assert(throwsInvalidArgument([&] { g.toIsonl(); }));
+}
+
+TEST(duplicate_column_in_a_file_is_refused) {
+    // What the old writer produced for the case above. The library cannot
+    // repair it - the original id is not in the file - so it must say so
+    // instead of loading node "b".
+    bool threw = false;
+    try { ISONGraph::fromIson("nodes.T\nid id\na b\n", "t"); }
+    catch (const DuplicateColumnError& e) {
+        threw = (e.block == "T" && e.column == "id");
+    }
+    assert(threw);
+
+    threw = false;
+    try {
+        ISONGraph::fromIson(
+            "nodes.T\nid\na\nb\n\nedges.KNOWS\nsource source target\n:T:a :T:a :T:b\n", "t");
+    } catch (const DuplicateColumnError& e) {
+        threw = (e.block == "KNOWS" && e.column == "source");
+    }
+    assert(threw);
+
+    // Any duplicated column is ambiguous, not just the structural ones.
+    threw = false;
+    try { ISONGraph::fromIson("nodes.T\nid name name\na x y\n", "t"); }
+    catch (const DuplicateColumnError& e) { threw = (e.column == "name"); }
+    assert(threw);
+}
+
+TEST(duplicate_column_in_isonl_is_refused) {
+    bool threw = false;
+    try { ISONGraph::fromIsonl("nodes.T|id id|a b\n", "t"); }
+    catch (const DuplicateColumnError& e) {
+        threw = (e.block == "T" && e.column == "id");
+    }
+    assert(threw);
+}
+
+TEST(a_valid_graph_is_unaffected_by_the_column_checks) {
+    ISONGraph g("t");
+    g.addNode("T", "a");
+    g.addNode("T", "b");
+    g.addEdge("KNOWS", {"T", "a"}, {"T", "b"}, {{"w", 1}});
+    ISONGraph a = ISONGraph::fromIson(g.toIson(), "t");
+    ISONGraph b = ISONGraph::fromIsonl(g.toIsonl(), "t");
+    assert(a.nodeCount() == 2 && a.edgeCount() == 1);
+    assert(b.toIson() == g.toIson());
+}
+
+
 int main() {
     int total = 0;
     int failed = 0;
@@ -1158,6 +1277,16 @@ int main() {
     RUN_TEST(non_boolean_directed_is_refused_not_ignored);
     RUN_TEST(bare_false_is_still_undirected);
     RUN_TEST(non_finite_float_properties_are_refused);
+
+    // Structural columns (C01)
+    RUN_TEST(node_property_named_id_is_refused);
+    RUN_TEST(update_node_with_id_is_refused_and_changes_nothing);
+    RUN_TEST(edge_properties_named_source_or_target_are_refused);
+    RUN_TEST(structural_names_are_only_reserved_where_they_are_columns);
+    RUN_TEST(properties_changed_behind_the_graphs_back_are_caught_when_writing);
+    RUN_TEST(duplicate_column_in_a_file_is_refused);
+    RUN_TEST(duplicate_column_in_isonl_is_refused);
+    RUN_TEST(a_valid_graph_is_unaffected_by_the_column_checks);
 
     std::cout << "\n=== Results ===\n";
     std::cout << "Total: " << total << ", Passed: " << (total - failed)

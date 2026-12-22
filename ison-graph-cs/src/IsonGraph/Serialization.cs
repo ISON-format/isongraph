@@ -255,6 +255,9 @@ public sealed partial class ISONGraph
             foreach (var node in typeNodes)
                 foreach (var key in node.Properties.Keys)
                     propKeys.Add(key);
+            // Node.Properties is a public dictionary the caller can write to
+            // after AddNode, so the check there cannot be the only one.
+            CheckStructuralNames("Node property", propKeys, NodeStructural);
 
             var block = new Block("nodes", nodeType);
             block.Fields.Add("id");
@@ -281,6 +284,7 @@ public sealed partial class ISONGraph
             foreach (var edge in edges)
                 foreach (var key in edge.Properties.Keys)
                     propKeys.Add(key);
+            CheckStructuralNames("Edge property", propKeys, EdgeStructural);
 
             var block = new Block("edges", relType);
             block.Fields.Add("source");
@@ -336,7 +340,18 @@ public sealed partial class ISONGraph
         var directed = true;
         foreach (var block in doc.Blocks)
         {
-            if (block.Kind == "nodes" || block.Kind == "edges") continue;
+            if (block.Kind == "nodes" || block.Kind == "edges")
+            {
+                // Rows are read by column name, so a repeated column keeps
+                // only its last value. Refuse instead of guessing.
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var field in block.Fields)
+                {
+                    if (!seen.Add(field))
+                        throw new DuplicateColumnError(block.Name, field);
+                }
+                continue;
+            }
             if (block.Kind == "meta" && block.Name == "graph")
             {
                 foreach (var row in block.Rows)
