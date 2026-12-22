@@ -10,7 +10,11 @@ it. A missing vector is added here.
 Documents. Each vector is an ISON or ISONL text; each port loads it, checks
 directedness and counts, writes it back and compares bytes. Construction-time
 API refusals (NaN at `add_node`, float ids, property-name rules) cannot be
-carried on the wire and are each port's unit tests, not this corpus.
+carried on the wire and are each port's unit tests, not this corpus. The
+structural-column rule is split the same way: a property named `id`, `source`
+or `target` is refused at construction (each port's unit tests), while the
+document it would have produced - a block declaring one column twice, such as
+`id id` - can be written down and is the `duplicate-column` vectors here.
 
 Expected Semantic/2 digests are not yet included; the `digest` column is
 reserved and `null`.
@@ -34,7 +38,7 @@ Comparison is always `to_ison() + "\n"` against the file. A file ending in
 | `id` | `<group>/<name>`, unique |
 | `file` | path relative to this directory |
 | `semantic` | `identifiable` or `out_of_domain` under ISONGraph-Semantic/2 |
-| `reason` | why out of domain; `null` when identifiable |
+| `reason` | why out of domain; `null` when identifiable. A Semantic/2 reason where the draft has one; otherwise a corpus-level reason for a document-level fact the API taxonomy has no use for (`AMBIGUOUS_NODE_REFERENCE`, `MULTIGRAPH_DOCUMENT`, `NON_BOOLEAN_DIRECTED`, `DUPLICATE_COLUMN`) |
 | `directed` | expected `graph.directed` after load |
 | `nodes`, `edges` | expected counts after load; `edges` counts stored records (an undirected edge counts 2) |
 | `canonical` | sibling file holding the canonical output when the input is deliberately non-canonical; set iff some port is `pass:canonicalized` |
